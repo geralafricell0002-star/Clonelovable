@@ -1,0 +1,100 @@
+# Forja — Editor de sites com IA (uso pessoal)
+
+Escreves uma ideia e um agente de IA cria e altera o site por ti. Vês o resultado ao vivo, guardas versões e envias o código para o GitHub.
+
+- **Projetos:** React + Vite (TypeScript) ou HTML/CSS/JS estático.
+- **Agente:** três modos, **Construir**, **Plano** e **Conversa**. Lê, cria, edita e apaga ficheiros em rodadas (até 16 de cada vez) e pode continuar a partir do ponto em que pausou.
+- **IA:** usa as tuas chaves de **Groq, Google Gemini, OpenRouter, Cerebras, SambaNova, NVIDIA NIM, Mistral, Cohere, Cloudflare Workers AI, Ollama, OpenAI, Anthropic** ou de qualquer API compatível com OpenAI.
+- **Prévia ao vivo:**
+  - Os projetos React correm no navegador com Sandpack.
+  - Os projetos estáticos usam um iframe local.
+  - Podes ver em desktop, tablet ou telemóvel.
+- **Editor de código** (CodeMirror) com árvore de ficheiros, separadores e gravação automática.
+- **Histórico:** guarda as 50 versões mais recentes, com diferenças, pré-visualização e restauro.
+- **GitHub:** enviar (commit) e importar repositórios, com um token pessoal.
+- **Outras funções:** exportar em ZIP, anexar imagens (modelos com visão), melhorar o pedido, ditado por voz, tema claro ou escuro.
+
+## 1. Correr no teu PC (modo local)
+
+Precisas do [Node.js](https://nodejs.org) 20 ou mais recente.
+
+```bash
+npm install
+npm run dev
+```
+
+Depois abre http://localhost:5173.
+
+Sem ficheiro `.env`, a app arranca em **modo local**: os dados ficam no navegador (IndexedDB) e não há login.
+
+Primeiros passos:
+
+1. Vai a **Definições → Adicionar** e escolhe, por exemplo, **Google Gemini**. Cola a chave (cria-a em https://aistudio.google.com/apikey), carrega em **Carregar modelos** e depois em **Enviar mensagem de teste**.
+2. Volta ao **Início**, escreve uma ideia e envia.
+
+> Os modelos pequenos e gratuitos às vezes falham a usar ferramentas. Se o agente não escrever ficheiros, experimenta um modelo maior, como `gemini-2.5-flash`, `gemini-2.5-pro` ou `openai/gpt-oss-120b` (Groq).
+
+## 2. Ligar ao Supabase (dados na nuvem e login)
+
+1. Cria um projeto em https://supabase.com.
+2. Abre **SQL Editor → New query**, cola o conteúdo de `supabase/schema.sql` e carrega em **Run**.
+3. Em **Authentication → Users → Add user**, cria o teu utilizador (e-mail e senha, com "Auto confirm"). Não há página de registo público.
+4. Em **Authentication → Sign In / Providers**, desliga **Allow new users to sign up**. Fica só a tua conta.
+5. Copia `.env.example` para `.env` e preenche-o com os dados de **Project Settings → API**:
+
+```
+VITE_SUPABASE_URL=https://xxxx.supabase.co
+VITE_SUPABASE_ANON_KEY=a-tua-anon-ou-publishable-key
+```
+
+6. Reinicia o `npm run dev`. A partir daí a app pede login e os dados ficam no Supabase.
+
+> Os dados do modo local não passam sozinhos para o Supabase. Se precisares de algum projeto do modo local, exporta-o em ZIP antes de mudar.
+
+## 3. Publicar na Vercel
+
+1. Envia esta pasta para um repositório no GitHub:
+
+```bash
+git init
+git add .
+git commit -m "Forja"
+git branch -M main
+git remote add origin https://github.com/TEU-UTILIZADOR/forja.git
+git push -u origin main
+```
+
+2. Em https://vercel.com/new, importa o repositório. O framework é detetado como **Vite**.
+3. Em **Environment Variables**, adiciona `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY`.
+4. Carrega em **Deploy**.
+
+As funções em `api/` (`/api/llm` e `/api/models`) são publicadas automaticamente como funções serverless. São elas que chamam os fornecedores de IA, o que evita problemas de CORS.
+
+> **Ollama:** na Vercel, o `localhost` do teu PC não é acessível. Usa o Ollama só no `npm run dev` ou expõe-o com um túnel (Cloudflare Tunnel, ngrok…) e põe esse endereço no fornecedor.
+
+## 4. GitHub dentro da app
+
+1. Cria um **fine-grained personal access token** em https://github.com/settings/personal-access-tokens/new com acesso aos repositórios que queres usar. Dá-lhe as permissões **Contents: Read and write** e **Administration: Read and write** (esta última serve para criar repositórios novos).
+2. Em **Conexões**, cola o token e carrega em **Ligar GitHub**.
+3. Dentro de um projeto, **Publicar** envia um commit para o repositório escolhido. Em **Projetos**, **Importar do GitHub** cria um projeto a partir de um repositório.
+
+## Estrutura
+
+```
+api/                 Funções serverless da Vercel (proxy de IA)
+server/llm.ts        Adaptadores OpenAI-compatível e Anthropic (usado pela Vercel e pelo npm run dev)
+src/lib/agent.ts     Ciclo do agente: rodadas, ferramentas, eventos, pausa e continuação
+src/lib/repo*.ts     Camada de dados: IndexedDB (local) ou Supabase
+src/lib/github.ts    Commit e importação pela API do GitHub
+src/editor/          Editor: chat, árvore, código, prévia, histórico, publicar
+src/pages/           Início, Projetos, Conexões, Definições, Sobre, Login
+supabase/schema.sql  Tabelas e políticas
+```
+
+## Segurança
+
+O projeto foi pensado para **uso pessoal**, por isso a segurança é mínima:
+
+- No modo Supabase, só utilizadores autenticados acedem aos dados.
+- As chaves de IA ficam na tua base de dados e são enviadas à função `/api/llm` em cada pedido. Não são cifradas.
+- Não partilhes o acesso ao site com outras pessoas e mantém o registo público desligado no Supabase.
