@@ -201,16 +201,32 @@ async function accessToken(): Promise<string> {
   return s.access_token!
 }
 
+// O identificador do modelo é o "slug" (ex.: gpt-6.2-sol), não o nome mostrado (ex.: "GPT-6.2 Sol")
+export function normalizeModel(m: string) {
+  const t = (m || '').trim()
+  return /[\sA-Z]/.test(t) ? t.toLowerCase().replace(/\s+/g, '-') : t
+}
+
 export async function listModels(): Promise<string[]> {
   const token = await accessToken()
   const res = await fetch(`${RESOURCE}/models`, { headers: { authorization: `Bearer ${token}` } })
-  const j: any = await res.json().catch(() => ({}))
+  const text = await res.text()
+  let j: any = {}
+  try {
+    j = JSON.parse(text)
+  } catch {
+    /* não JSON */
+  }
   if (!res.ok) throw new HttpError(res.status, j?.error?.message || `Erro ${res.status} ao listar modelos.`)
-  const arr: any[] = j.data || j.models || []
-  return arr
-    .filter((m) => !m.visibility || m.visibility === 'list')
-    .map((m) => m.slug || m.id)
+  const arr: any[] = Array.isArray(j) ? j : j.data || j.models || j.items || j.results || []
+  const out = arr
+    .filter((m) => typeof m === 'string' || !m.visibility || m.visibility === 'list')
+    .map((m) => (typeof m === 'string' ? m : m.slug || m.id || m.model || m.name || ''))
     .filter(Boolean)
+    .map(normalizeModel)
+  if (!out.length)
+    throw new HttpError(502, `A OpenAI não devolveu modelos reconhecíveis. Escreve o identificador à mão (ex.: gpt-6.2-sol). Resposta: ${text.slice(0, 300)}`)
+  return [...new Set(out)]
 }
 
 // Converte as mensagens internas para o formato "input" da Responses API
@@ -236,7 +252,7 @@ function toResponsesInput(messages: ChatMessage[]) {
 export async function chat(req: LlmRequest): Promise<LlmResponse> {
   const token = await accessToken()
   const { instructions, input } = toResponsesInput(req.messages)
-  const body: Record<string, unknown> = { model: req.model, input, store: false, stream: true }
+  const body: Record<string, unknown> = { model: normalizeModel(req.model), input, store: false, stream: true }
   if (instructions) body.instructions = instructions
   if (req.tools?.length) body.tools = req.tools.map((t) => ({ type: 'function', name: t.name, description: t.description, parameters: t.parameters }))
   const res = await fetch(`${RESOURCE}/responses`, {

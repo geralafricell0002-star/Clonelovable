@@ -227,7 +227,11 @@ function ProviderDialog({ provider, onClose, onSaved }: { provider: AiProvider |
               </Select>
             </>
           ) : (
-            <Input value={p.default_model} onChange={(e) => set({ default_model: e.target.value })} placeholder="ex.: gemini-2.5-flash" />
+            <Input
+              value={p.default_model}
+              onChange={(e) => set({ default_model: e.target.value })}
+              placeholder={p.kind === 'chatgpt' ? 'ex.: gpt-6.2-sol' : 'ex.: gemini-2.5-flash'}
+            />
           )}
           <p className="mt-1 text-xs text-muted">Para o agente, prefere modelos grandes com bom suporte a ferramentas (tool calling).</p>
         </div>
