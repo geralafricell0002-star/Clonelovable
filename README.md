@@ -88,34 +88,48 @@ As funções em `api/` (`/api/llm` e `/api/models`) são publicadas automaticame
 
 ## 4. Conexões: o teu GitHub e o teu Supabase
 
-### GitHub (abrir e alterar repositórios existentes)
-
-Em **Conexões → GitHub** tens duas formas de ligar a conta:
-
-**A) Entrar com a conta GitHub** (recomendado: entras no próprio GitHub com o teu e-mail ou utilizador)
-1. Configuração única: cria uma OAuth App em https://github.com/settings/applications/new. Em *Homepage URL* e *Callback URL* põe o endereço do Forja e marca **Enable Device Flow**.
-2. Copia o **Client ID** e cola-o no Forja. Na Vercel também o podes pôr na variável `GITHUB_CLIENT_ID`. Não precisas do Client secret.
-3. Carrega em **Entrar com GitHub**. Introduz no GitHub o código que aparece e autoriza.
-
-**B) Token pessoal:** cria um fine-grained token com as permissões *Contents* e *Administration* (Read and write) e cola-o.
+Para quem usa o Forja é um clique: **Conexões → Conectar GitHub** (ou **Conectar Supabase**). Abre-se a página oficial, entras com a tua conta (e-mail, Google, Apple, GitHub…), autorizas e voltas ao Forja já ligado. Os tokens são recebidos automaticamente.
 
 Depois de ligado:
-- A lista dos teus repositórios aparece em Conexões. Carrega em **Abrir no editor** para editar um repositório existente.
-- No editor, o botão **GitHub** permite:
-  - **Enviar:** cria um commit só com os ficheiros alterados.
-  - **Puxar:** traz para o editor as alterações feitas no GitHub.
-  - Ligar o projeto a outro repositório ou criar um novo.
-- Imagens, binários e ficheiros que o editor não importa **nunca são apagados** no envio.
-- Se o repositório tiver mudado desde a última sincronização, o Forja avisa antes de enviar.
+- **GitHub:** aparece a lista dos teus repositórios.
+  - **Abrir no editor** traz um repositório existente para o editor.
+  - No editor, **Enviar** cria um commit só com os ficheiros alterados (imagens e outros ficheiros nunca são apagados) e **Puxar** traz as alterações do GitHub.
+- **Supabase:** aparecem os teus projetos e tabelas.
+  - No editor, o botão **Supabase** liga um projeto: cria o cliente e mostra as tabelas e o SQL.
+  - O agente também passa a poder criar e alterar tabelas.
 
-### Supabase (usar e alterar as tuas bases de dados)
+### Configuração única (feita uma vez pelo administrador do site)
 
-1. Cria um access token em https://supabase.com/dashboard/account/tokens.
-2. Em **Conexões → Supabase**, cola o token e carrega em **Ligar Supabase**. Aparecem os teus projetos e as tabelas de cada um.
-3. No editor, o botão **Supabase** liga um projeto Supabase ao projeto do Forja. O Forja escreve o cliente (`src/lib/supabase.ts`), acrescenta `@supabase/supabase-js` ao `package.json` e mostra as tabelas, com uma área para executar SQL.
-4. Com o Supabase ligado, o agente conhece o esquema da base de dados e pode criar e alterar tabelas e políticas com a ferramenta `run_sql`. A prévia usa os dados reais.
+Como em qualquer site com "Entrar com GitHub" ou "Entrar com Supabase", a app tem de ser registada uma vez nesses serviços. Faz isto uma só vez (cerca de 5 minutos); a partir daí ninguém volta a ver tokens nem códigos.
 
-> As chamadas à API do Supabase e o login do GitHub passam pelas funções `/api/supabase` e `/api/github/*` do próprio Forja (estas APIs não aceitam chamadas diretas do navegador).
+Nos passos abaixo, `https://O-TEU-SITE` é o endereço do Forja (por exemplo `https://clonelovable.vercel.app`).
+
+**GitHub**
+1. Abre https://github.com/settings/applications/new e preenche:
+   - **Application name:** Forja
+   - **Homepage URL:** `https://O-TEU-SITE`
+   - **Authorization callback URL:** `https://O-TEU-SITE/api/auth/github/callback`
+2. Carrega em **Register application** e depois em **Generate a new client secret**.
+3. Na Vercel (Project → Settings → Environment Variables), cria:
+   - `GITHUB_CLIENT_ID` = Client ID
+   - `GITHUB_CLIENT_SECRET` = Client secret
+
+**Supabase**
+1. No dashboard do Supabase, abre a tua organização → **Settings → OAuth Apps → Publish OAuth app**.
+2. Preenche:
+   - **Name:** Forja
+   - **Website:** `https://O-TEU-SITE`
+   - **Callback URL:** `https://O-TEU-SITE/api/auth/supabase/callback`
+3. Nas permissões, escolhe leitura e escrita em projetos, base de dados e chaves da API, e confirma.
+4. Na Vercel, cria:
+   - `SUPABASE_OAUTH_CLIENT_ID` = Client ID
+   - `SUPABASE_OAUTH_CLIENT_SECRET` = Client secret
+
+Depois faz **Redeploy** na Vercel.
+
+> Para usar também no teu PC (`npm run dev`), cria uma segunda OAuth App de cada serviço com o callback `http://localhost:5173/api/auth/github/callback` (e `…/supabase/callback`) e põe as variáveis no ficheiro `.env`.
+>
+> Enquanto a configuração única não estiver feita, a página Conexões oferece uma **opção avançada** para ligar com um token colado à mão.
 
 ## Estrutura
 

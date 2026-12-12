@@ -1,7 +1,25 @@
 // Management API do Supabase (via /api/supabase, com o token pessoal do utilizador)
 import type { ProjectFile, Template } from './types'
+import { repo } from './repo'
+
+// Tokens obtidos pelo login (OAuth) expiram: renova-os automaticamente antes de usar
+async function freshToken(token: string): Promise<string> {
+  const st = await repo.getSettings()
+  if (st.supabase_token !== token || !st.supabase_refresh_token || !st.supabase_expires_at) return token
+  if (st.supabase_expires_at - Date.now() > 60_000) return token
+  const res = await fetch('/api/auth/supabase/refresh', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ refresh_token: st.supabase_refresh_token }),
+  })
+  const j = await res.json().catch(() => ({}))
+  if (!res.ok || !j.access_token) throw new Error('A sessão do Supabase expirou. Volta a carregar em "Conectar Supabase" em Conexões.')
+  await repo.saveSettings({ supabase_token: j.access_token, supabase_refresh_token: j.refresh_token || st.supabase_refresh_token, supabase_expires_at: j.expires_at })
+  return j.access_token
+}
 
 async function sb<T = any>(token: string, method: string, path: string, body?: unknown): Promise<T> {
+  token = await freshToken(token)
   const res = await fetch('/api/supabase', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },

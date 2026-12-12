@@ -1,21 +1,29 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { CheckCircle2, ChevronDown, ChevronRight, Copy, Database, ExternalLink, FolderGit2, KeyRound, Lock, LogIn, RefreshCw, Search, Unplug } from 'lucide-react'
+import { ArrowRight, CheckCircle2, ChevronDown, ChevronRight, Database, ExternalLink, FolderGit2, Lock, LockKeyhole, RefreshCw, Search, Unplug } from 'lucide-react'
 import { repo } from '@/lib/repo'
-import { ghConfig, ghDevicePoll, ghDeviceStart, ghListRepos, ghMe, type GhRepo } from '@/lib/github'
+import { ghListRepos, ghMe, type GhRepo } from '@/lib/github'
+import { consumeOAuthHash, oauthStatus, startOAuth } from '@/lib/oauthClient'
 import { sbListProjects, sbTables, type SbProject } from '@/lib/supabaseMgmt'
 import { openGithubRepo } from '@/lib/sync'
 import type { AppSettings, Project } from '@/lib/types'
 import { cx, timeAgo } from '@/lib/util'
-import { Button, Input, Label, Spinner, useToast } from '@/components/ui'
+import { Button, Input, Spinner, useToast } from '@/components/ui'
 import Github from '@/components/GithubIcon'
 
 export default function Connections() {
   const [settings, setSettings] = useState<AppSettings | null>(null)
+  const [configured, setConfigured] = useState({ github: true, supabase: true })
+  const toast = useToast()
   const reload = useCallback(() => repo.getSettings().then(setSettings), [])
   useEffect(() => {
-    reload()
-  }, [reload])
+    ;(async () => {
+      const r = await consumeOAuthHash()
+      if (r) toast(r.message, r.ok ? 'ok' : 'error')
+      setConfigured(await oauthStatus())
+      reload()
+    })()
+  }, [reload, toast])
 
   return (
     <div className="mx-auto max-w-5xl px-4 pb-20 md:px-8">
@@ -28,8 +36,10 @@ export default function Connections() {
         <Spinner className="mt-8" />
       ) : (
         <div className="mt-8 space-y-6">
-          <GithubCard settings={settings} onChange={reload} />
-          <SupabaseCard settings={settings} onChange={reload} />
+          <div className="grid gap-6 lg:grid-cols-2">
+            <GithubCard settings={settings} onChange={reload} configured={configured.github} />
+            <SupabaseCard settings={settings} onChange={reload} configured={configured.supabase} />
+          </div>
         </div>
       )}
     </div>
@@ -58,207 +68,140 @@ const Connected = ({ who }: { who: string }) => (
   </span>
 )
 
+function Steps({ steps, current }: { steps: string[]; current: number }) {
+  return (
+    <ol className="divide-y divide-line border-y border-line">
+      {steps.map((label, i) => {
+        const done = i < current
+        const now = i === current
+        return (
+          <li key={label} className="flex items-center gap-3 py-3">
+            <span
+              className={cx(
+                'flex size-7 items-center justify-center rounded-full text-xs font-semibold',
+                done ? 'bg-ok/20 text-ok' : now ? 'bg-accent text-accent-fg' : 'border border-line text-muted',
+              )}
+            >
+              {done ? <CheckCircle2 className="size-4" /> : i + 1}
+            </span>
+            <span className="leading-tight">
+              <span className={cx('block text-sm', now ? 'font-medium' : done ? '' : 'text-muted')}>{label}</span>
+              <span className="block text-[11px] text-muted">{done ? 'Feito' : now ? 'Próximo passo' : 'Depois'}</span>
+            </span>
+          </li>
+        )
+      })}
+    </ol>
+  )
+}
+
+function ConnectBox({
+  title,
+  text,
+  button,
+  onClick,
+  note,
+  configured,
+  advanced,
+}: {
+  title: string
+  text: string
+  button: string
+  onClick: () => void
+  note: string
+  configured: boolean
+  advanced: React.ReactNode
+}) {
+  const [showAdv, setShowAdv] = useState(false)
+  return (
+    <div className="mt-5 rounded-2xl bg-panel-2 p-5">
+      <h3 className="font-semibold">{title}</h3>
+      <p className="mt-1 text-sm text-muted">{text}</p>
+      <Button variant="primary" className="mt-4" onClick={onClick}>
+        {button} <ArrowRight className="size-4" />
+      </Button>
+      <p className="mt-3 flex items-start gap-2 text-xs text-muted">
+        <LockKeyhole className="mt-0.5 size-3.5 shrink-0" /> {note}
+      </p>
+      {!configured && (
+        <p className="mt-3 rounded-lg border border-accent/40 bg-accent-soft p-2 text-xs">
+          Este site ainda não tem a configuração única do administrador para a ligação de um clique (ver README). Até lá, usa a opção avançada abaixo.
+        </p>
+      )}
+      <button onClick={() => setShowAdv((v) => !v)} className="mt-3 flex items-center gap-1 text-xs text-muted hover:text-fg">
+        {showAdv ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />} Opção avançada: ligar com um token
+      </button>
+      {showAdv && <div className="mt-3">{advanced}</div>}
+    </div>
+  )
+}
+
 // ===================== GitHub =====================
-function GithubCard({ settings, onChange }: { settings: AppSettings; onChange: () => void }) {
+function GithubCard({ settings, onChange, configured }: { settings: AppSettings; onChange: () => void; configured: boolean }) {
   const toast = useToast()
   const connected = Boolean(settings.github_token)
+  const [pat, setPat] = useState('')
+  const [busy, setBusy] = useState(false)
 
   async function disconnect() {
     await repo.saveSettings({ github_token: '', github_user: '' })
     onChange()
+  }
+  async function connectPat() {
+    setBusy(true)
+    try {
+      const me = await ghMe(pat.trim())
+      await repo.saveSettings({ github_token: pat.trim(), github_user: me.login })
+      toast(`GitHub ligado como ${me.login}.`, 'ok')
+      onChange()
+    } catch (e: any) {
+      toast(e.message, 'error')
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (
     <Card
       icon={<Github className="size-6" />}
       title="GitHub"
-      subtitle="Abre repositórios existentes, edita-os aqui e envia as alterações (commit) de volta."
+      subtitle="Uma cópia do teu trabalho, sob o teu controlo."
       badge={connected ? <Connected who={settings.github_user || 'ligado'} /> : undefined}
     >
+      <Steps steps={['Conectar conta', 'Escolher repositório', 'Abrir no editor', 'Enviar e receber']} current={connected ? 1 : 0} />
       {connected ? (
-        <>
+        <div className="mt-5">
           <RepoBrowser token={settings.github_token!} />
           <div className="mt-4 flex justify-end">
             <Button size="sm" variant="ghost" onClick={disconnect}>
               <Unplug className="size-4" /> Desligar GitHub
             </Button>
           </div>
-        </>
+        </div>
       ) : (
-        <GithubConnect
-          settings={settings}
-          onConnected={async (token) => {
-            const me = await ghMe(token)
-            await repo.saveSettings({ github_token: token, github_user: me.login })
-            toast(`GitHub ligado como ${me.login}.`, 'ok')
-            onChange()
-          }}
+        <ConnectBox
+          title="Começa por ligar a tua conta"
+          text="Abre o GitHub, entras com a tua conta (e-mail, Google ou Apple) e voltas aqui já ligado, com acesso aos teus repositórios."
+          button="Conectar GitHub"
+          onClick={() => startOAuth('github')}
+          note="Autorizas a ligação no GitHub e voltas a esta página. A tua senha não é partilhada com o Forja."
+          configured={configured}
+          advanced={
+            <div className="space-y-2">
+              <Input type="password" value={pat} onChange={(e) => setPat(e.target.value)} placeholder="github_pat_… (Contents e Administration: Read and write)" />
+              <div className="flex items-center gap-3">
+                <Button size="sm" onClick={connectPat} loading={busy} disabled={!pat.trim()}>
+                  Ligar com token
+                </Button>
+                <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-accent underline">
+                  criar token <ExternalLink className="size-3" />
+                </a>
+              </div>
+            </div>
+          }
         />
       )}
     </Card>
-  )
-}
-
-function GithubConnect({ settings, onConnected }: { settings: AppSettings; onConnected: (token: string) => Promise<void> }) {
-  const [tab, setTab] = useState<'oauth' | 'pat'>('oauth')
-  const [envClientId, setEnvClientId] = useState('')
-  const [clientId, setClientId] = useState(settings.github_client_id || '')
-  const [device, setDevice] = useState<{ user_code: string; verification_uri: string } | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [pat, setPat] = useState('')
-  const [showSetup, setShowSetup] = useState(false)
-  const cancelled = useRef(false)
-  const toast = useToast()
-
-  useEffect(() => {
-    ghConfig().then((c) => setEnvClientId(c.client_id))
-    return () => {
-      cancelled.current = true
-    }
-  }, [])
-  const effectiveId = clientId.trim() || envClientId
-
-  async function startDevice() {
-    if (!effectiveId) {
-      setShowSetup(true)
-      return toast('Primeiro cola o Client ID da tua OAuth App do GitHub (instruções abaixo).', 'error')
-    }
-    setBusy(true)
-    cancelled.current = false
-    try {
-      if (clientId.trim()) await repo.saveSettings({ github_client_id: clientId.trim() })
-      const d = await ghDeviceStart(effectiveId)
-      setDevice({ user_code: d.user_code, verification_uri: d.verification_uri })
-      navigator.clipboard?.writeText(d.user_code).catch(() => {})
-      window.open(d.verification_uri, '_blank', 'noopener')
-      let interval = d.interval
-      const until = Date.now() + d.expires_in * 1000
-      while (!cancelled.current && Date.now() < until) {
-        await new Promise((r) => setTimeout(r, interval * 1000))
-        const r = await ghDevicePoll(effectiveId, d.device_code)
-        if (r.status === 'ok' && r.access_token) {
-          await onConnected(r.access_token)
-          return
-        }
-        if (r.status === 'slow_down') interval = (r.interval || interval) + 1
-        else if (r.status === 'denied') throw new Error('Autorização cancelada no GitHub.')
-        else if (r.status === 'expired') throw new Error('O código expirou. Tenta outra vez.')
-        else if (r.status === 'error') throw new Error(r.error || 'Erro no login do GitHub.')
-      }
-    } catch (e: any) {
-      toast(e.message, 'error')
-    } finally {
-      setBusy(false)
-      setDevice(null)
-    }
-  }
-
-  async function connectPat() {
-    setBusy(true)
-    try {
-      await onConnected(pat.trim())
-    } catch (e: any) {
-      toast(e.message, 'error')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <div>
-      <div className="mb-4 flex gap-1 rounded-xl bg-panel-2 p-1 text-sm">
-        {(
-          [
-            ['oauth', 'Entrar com a conta GitHub', LogIn],
-            ['pat', 'Usar um token pessoal', KeyRound],
-          ] as const
-        ).map(([id, label, Icon]) => (
-          <button key={id} onClick={() => setTab(id)} className={cx('flex flex-1 items-center justify-center gap-2 rounded-lg py-2', tab === id ? 'bg-panel font-medium shadow-sm' : 'text-muted')}>
-            <Icon className="size-4" /> {label}
-          </button>
-        ))}
-      </div>
-
-      {tab === 'oauth' ? (
-        <div className="space-y-4">
-          <p className="text-sm text-muted">
-            Entras no próprio GitHub (com o teu e-mail ou nome de utilizador e senha) e autorizas o Forja. A tua senha nunca passa pelo Forja.
-          </p>
-          {device ? (
-            <div className="rounded-xl border border-accent/40 bg-accent-soft p-5 text-center">
-              <p className="text-sm">Na página do GitHub que abriu, introduz este código:</p>
-              <p className="my-3 font-mono text-3xl font-bold tracking-widest">{device.user_code}</p>
-              <div className="flex justify-center gap-2">
-                <Button size="sm" onClick={() => navigator.clipboard.writeText(device.user_code)}>
-                  <Copy className="size-3.5" /> Copiar código
-                </Button>
-                <a href={device.verification_uri} target="_blank" rel="noreferrer">
-                  <Button size="sm" variant="primary">
-                    Abrir github.com/login/device <ExternalLink className="size-3.5" />
-                  </Button>
-                </a>
-              </div>
-              <p className="mt-3 flex items-center justify-center gap-2 text-xs text-muted">
-                <Spinner className="size-3" /> À espera da tua autorização no GitHub…
-              </p>
-            </div>
-          ) : (
-            <Button variant="primary" onClick={startDevice} loading={busy}>
-              <Github className="size-4" /> Entrar com GitHub
-            </Button>
-          )}
-          {!envClientId && (
-            <div className="rounded-xl border border-line">
-              <button onClick={() => setShowSetup((s) => !s)} className="flex w-full items-center gap-2 px-4 py-3 text-left text-sm font-medium">
-                {showSetup ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
-                Configuração única: criar a tua OAuth App do GitHub {clientId ? '✓' : ''}
-              </button>
-              {showSetup && (
-                <div className="space-y-3 border-t border-line px-4 py-4 text-sm">
-                  <ol className="list-decimal space-y-1.5 pl-5 text-muted">
-                    <li>
-                      Abre{' '}
-                      <a className="text-accent underline" href="https://github.com/settings/applications/new" target="_blank" rel="noreferrer">
-                        github.com/settings/applications/new
-                      </a>
-                      .
-                    </li>
-                    <li>
-                      <b className="text-fg">Application name:</b> Forja · <b className="text-fg">Homepage URL</b> e <b className="text-fg">Authorization callback URL:</b>{' '}
-                      <code className="rounded bg-panel-2 px-1">{location.origin}</code>
-                    </li>
-                    <li>
-                      Marca <b className="text-fg">Enable Device Flow</b> e carrega em <b className="text-fg">Register application</b>.
-                    </li>
-                    <li>
-                      Copia o <b className="text-fg">Client ID</b> (não precisas do Client secret) e cola aqui:
-                    </li>
-                  </ol>
-                  <Input value={clientId} onChange={(e) => setClientId(e.target.value)} placeholder="Ov23li…" />
-                  <p className="text-xs text-muted">Na Vercel podes, em alternativa, definir a variável de ambiente GITHUB_CLIENT_ID.</p>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-      ) : (
-        <div className="space-y-3">
-          <Label
-            hint={
-              <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-accent underline">
-                criar token <ExternalLink className="size-3" />
-              </a>
-            }
-          >
-            Fine-grained token com acesso aos repositórios · permissões Contents e Administration: Read and write
-          </Label>
-          <Input type="password" value={pat} onChange={(e) => setPat(e.target.value)} placeholder="github_pat_…" />
-          <Button variant="primary" onClick={connectPat} loading={busy} disabled={!pat.trim()}>
-            Ligar GitHub
-          </Button>
-        </div>
-      )}
-    </div>
   )
 }
 
@@ -343,7 +286,7 @@ function RepoBrowser({ token }: { token: string }) {
 }
 
 // ===================== Supabase =====================
-function SupabaseCard({ settings, onChange }: { settings: AppSettings; onChange: () => void }) {
+function SupabaseCard({ settings, onChange, configured }: { settings: AppSettings; onChange: () => void; configured: boolean }) {
   const [token, setToken] = useState('')
   const [busy, setBusy] = useState(false)
   const [projects, setProjects] = useState<SbProject[] | null>(null)
@@ -366,7 +309,7 @@ function SupabaseCard({ settings, onChange }: { settings: AppSettings; onChange:
     setBusy(true)
     try {
       const list = await sbListProjects(token.trim())
-      await repo.saveSettings({ supabase_token: token.trim() })
+      await repo.saveSettings({ supabase_token: token.trim(), supabase_refresh_token: '', supabase_expires_at: 0 })
       toast(`Supabase ligado: ${list.length} projeto(s) encontrados.`, 'ok')
       setToken('')
       onChange()
@@ -377,7 +320,7 @@ function SupabaseCard({ settings, onChange }: { settings: AppSettings; onChange:
     }
   }
   async function disconnect() {
-    await repo.saveSettings({ supabase_token: '' })
+    await repo.saveSettings({ supabase_token: '', supabase_refresh_token: '', supabase_expires_at: 0 })
     onChange()
   }
   async function toggle(p: SbProject) {
@@ -397,11 +340,12 @@ function SupabaseCard({ settings, onChange }: { settings: AppSettings; onChange:
     <Card
       icon={<Database className="size-6 text-[#3ecf8e]" />}
       title="Supabase"
-      subtitle="Liga a tua conta Supabase existente para usares e alterares as tuas bases de dados nos projetos."
+      subtitle="Escolhe a base de dados que acompanha o teu projeto."
       badge={connected ? <Connected who={projects ? `${projects.length} projeto(s)` : 'ligado'} /> : undefined}
     >
+      <Steps steps={['Conectar conta', 'Escolher organização e projeto', 'Ligar ao editor']} current={connected ? 1 : 0} />
       {connected ? (
-        <>
+        <div className="mt-5">
           {projects === null ? (
             <Spinner />
           ) : (
@@ -454,24 +398,29 @@ function SupabaseCard({ settings, onChange }: { settings: AppSettings; onChange:
               <Unplug className="size-4" /> Desligar Supabase
             </Button>
           </div>
-        </>
-      ) : (
-        <div className="space-y-3">
-          <Label
-            hint={
-              <a href="https://supabase.com/dashboard/account/tokens" target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-accent underline">
-                criar token <ExternalLink className="size-3" />
-              </a>
-            }
-          >
-            Access token da tua conta Supabase (Account → Access Tokens → Generate new token)
-          </Label>
-          <Input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="sbp_…" />
-          <Button variant="primary" onClick={connect} loading={busy} disabled={!token.trim()}>
-            Ligar Supabase
-          </Button>
-          <p className="text-xs text-muted">O token permite listar os teus projetos, ler as chaves públicas e executar SQL. Fica guardado só no teu armazenamento do Forja.</p>
         </div>
+      ) : (
+        <ConnectBox
+          title="Começa por ligar a tua conta"
+          text="Vais ao Supabase, entras com a tua conta (GitHub, e-mail…) e autorizas o Forja a ver as tuas organizações e projetos."
+          button="Conectar Supabase"
+          onClick={() => startOAuth('supabase')}
+          note="O vínculo identifica o projeto escolhido. Nada é alterado na tua base de dados sem pedires."
+          configured={configured}
+          advanced={
+            <div className="space-y-2">
+              <Input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="sbp_… (Account → Access Tokens)" />
+              <div className="flex items-center gap-3">
+                <Button size="sm" onClick={connect} loading={busy} disabled={!token.trim()}>
+                  Ligar com token
+                </Button>
+                <a href="https://supabase.com/dashboard/account/tokens" target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-accent underline">
+                  criar token <ExternalLink className="size-3" />
+                </a>
+              </div>
+            </div>
+          }
+        />
       )}
     </Card>
   )

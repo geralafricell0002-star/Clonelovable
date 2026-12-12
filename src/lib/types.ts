@@ -102,8 +102,9 @@ export interface AgentRun {
 export interface AppSettings {
   github_token?: string
   github_user?: string
-  github_client_id?: string
   supabase_token?: string
+  supabase_refresh_token?: string
+  supabase_expires_at?: number
   supabase_user?: string
   last_provider_id?: string
   last_model?: string

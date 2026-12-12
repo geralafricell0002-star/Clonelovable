@@ -1,5 +1,6 @@
 import { HttpError } from './errors.js'
-import { githubConfig, githubDevicePoll, githubDeviceStart, supabaseProxy } from './integrations.js'
+import { supabaseProxy } from './integrations.js'
+import { oauthCallback, oauthLogin, oauthStatus, supabaseRefresh } from './oauth.js'
 // Proxy de IA sem estado: recebe a configuração do fornecedor + mensagens e devolve
 // a resposta normalizada. Usado pela Vercel (api/*.ts) e pelo servidor de dev (vite.config.ts).
 
@@ -267,12 +268,17 @@ const NOT_LOCAL =
 export async function handle(pathname: string, request: Request, chatgpt?: ChatGptModule): Promise<Response> {
   const json = (data: unknown, status = 200) =>
     new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } })
+  // Login de um clique (redirecionamentos OAuth)
+  const auth = /^\/api\/auth\/(github|supabase)\/(login|callback)$/.exec(pathname)
+  if (auth && request.method === 'GET') {
+    const provider = auth[1] as 'github' | 'supabase'
+    return auth[2] === 'login' ? oauthLogin(provider, request) : oauthCallback(provider, request)
+  }
   if (request.method !== 'POST') return json({ error: 'Use POST.' }, 405)
   try {
     const body = (await request.json().catch(() => ({}))) as any
-    if (pathname === '/api/github/config') return json(githubConfig())
-    if (pathname === '/api/github/device') return json(await githubDeviceStart(String(body.client_id || '')))
-    if (pathname === '/api/github/poll') return json(await githubDevicePoll(String(body.client_id || ''), String(body.device_code || '')))
+    if (pathname === '/api/auth/status') return json(oauthStatus())
+    if (pathname === '/api/auth/supabase/refresh') return json(await supabaseRefresh(String(body.refresh_token || '')))
     if (pathname === '/api/supabase') return json(await supabaseProxy(body))
     if (pathname.startsWith('/api/chatgpt/')) {
       if (!chatgpt) return json({ available: false, connected: false, error: NOT_LOCAL }, pathname.endsWith('/status') ? 200 : 400)

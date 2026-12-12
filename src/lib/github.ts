@@ -200,18 +200,3 @@ export async function ghImport(
   return { files: out, sha, skipped: blobs.length - entries.length }
 }
 
-// ---------- Login com GitHub (device flow, via servidor) ----------
-async function api<T>(path: string, body: unknown): Promise<T> {
-  const res = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
-  const j = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(j.error || `Erro ${res.status}`)
-  return j as T
-}
-export const ghConfig = () => api<{ client_id: string }>('/api/github/config', {}).catch(() => ({ client_id: '' }))
-export const ghDeviceStart = (client_id: string) =>
-  api<{ device_code: string; user_code: string; verification_uri: string; interval: number; expires_in: number }>('/api/github/device', { client_id })
-export const ghDevicePoll = (client_id: string, device_code: string) =>
-  api<{ status: 'ok' | 'pending' | 'slow_down' | 'expired' | 'denied' | 'error'; access_token?: string; interval?: number; error?: string }>('/api/github/poll', {
-    client_id,
-    device_code,
-  })
