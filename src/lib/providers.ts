@@ -1,5 +1,38 @@
 import type { AiProvider, ChatMessage, ProviderKind, ToolCall } from './types'
 
+// Modelos recomendados por fornecedor (atualizado em dez/2026). A lista completa e atual
+// é sempre carregada da API de cada fornecedor; esta serve de base e de destaque.
+export const RECOMMENDED: Record<string, string[]> = {
+  chatgpt: ['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-sol'],
+  openai: ['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-sol'],
+  anthropic: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-2'],
+  gemini: ['gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-pro', 'gemini-2.5-flash'],
+  groq: ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'moonshotai/kimi-k2-instruct-0905', 'llama-3.3-70b-versatile', 'qwen/qwen3-32b'],
+  cerebras: ['gpt-oss-120b', 'qwen-3.8-27b'],
+  mistral: ['mistral-large-latest', 'mistral-medium-latest', 'codestral-latest', 'mistral-small-latest'],
+  openrouter: ['openai/gpt-oss-120b:free', 'qwen/qwen3-coder:free', 'moonshotai/kimi-k2:free', 'deepseek/deepseek-chat-v3.1:free'],
+}
+
+// Esconde modelos que não servem para conversa/agente (áudio, imagem, embeddings…)
+const NON_CHAT = /(embed|tts|whisper|transcri|audio|speech|image|imagen|veo|video|omni-flash|live|moderation|guard|rerank|robotics|banana|dall-e|sora|realtime|search-preview|aqa)/i
+export const isChatModel = (m: string) => !NON_CHAT.test(m)
+
+export function presetFor(p: Pick<AiProvider, 'kind' | 'base_url'> & { preset?: string }): string {
+  if (p.preset) return p.preset
+  if (p.kind === 'chatgpt') return 'chatgpt'
+  if (p.kind === 'anthropic') return 'anthropic'
+  return PROVIDER_PRESETS.find((x) => x.kind === p.kind && x.base_url === p.base_url)?.id || 'custom'
+}
+
+// Lista final para os seletores: recomendados primeiro, depois os restantes da API
+export function modelOptions(p: AiProvider): { recommended: string[]; others: string[] } {
+  const rec = RECOMMENDED[presetFor(p)] || []
+  const api = (p.models || []).filter(isChatModel)
+  const recommended = api.length ? rec.filter((m) => api.includes(m)) : rec
+  const others = api.filter((m) => !recommended.includes(m))
+  return { recommended, others }
+}
+
 export interface ProviderPreset {
   id: string
   name: string
@@ -74,7 +107,7 @@ export function callLlm(
 
 export async function fetchModels(provider: AiProvider): Promise<string[]> {
   const j = await postJson<{ models: string[] }>('/api/models', { provider: providerPayload(provider) })
-  return j.models
+  return j.models.filter(isChatModel)
 }
 
 // ---------- Sign in with ChatGPT (servidor local) ----------

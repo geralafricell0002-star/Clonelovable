@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Bot, CheckCircle2, ExternalLink, Eye, EyeOff, Plus, Send, Trash2 } from 'lucide-react'
 import { repo, uid, nowIso } from '@/lib/repo'
-import { PROVIDER_PRESETS, callLlm, chatgptLogin, chatgptLogout, chatgptStatus, fetchModels, type ChatGptStatus } from '@/lib/providers'
+import { PROVIDER_PRESETS, RECOMMENDED, callLlm, chatgptLogin, chatgptLogout, chatgptStatus, fetchModels, presetFor, type ChatGptStatus } from '@/lib/providers'
+import ModelPicker from '@/components/ModelPicker'
 import type { AiProvider } from '@/lib/types'
 import { cx } from '@/lib/util'
 import { Button, Empty, Input, Label, Modal, Select, useToast } from '@/components/ui'
@@ -87,15 +88,25 @@ function ProviderDialog({ provider, onClose, onSaved }: { provider: AiProvider |
   const [loadingModels, setLoadingModels] = useState(false)
   const [testing, setTesting] = useState(false)
   const [testOut, setTestOut] = useState('')
-  const [filter, setFilter] = useState('')
+  const [customModel, setCustomModel] = useState(false)
   const toast = useToast()
 
   useEffect(() => {
     setP(provider)
     setTestOut('')
-    setFilter('')
-    if (provider) setPreset(PROVIDER_PRESETS.find((x) => x.base_url === provider.base_url)?.id || (provider.id ? 'custom' : PROVIDER_PRESETS[0].id))
+    if (provider) setPreset(provider.id ? presetFor(provider) : PROVIDER_PRESETS[0].id)
+    setCustomModel(false)
   }, [provider])
+
+  // Carrega automaticamente a lista oficial de modelos quando há chave (ou ao abrir um fornecedor já guardado)
+  const keyRef = p ? `${p.kind}|${p.base_url}|${p.api_key}` : ''
+  useEffect(() => {
+    if (!p || p.kind === 'chatgpt') return
+    const needsKey = PROVIDER_PRESETS.find((x) => x.id === preset)?.needsKey !== false
+    if (needsKey && (p.api_key || '').trim().length < 10) return
+    const t = setTimeout(() => loadModels(true), 700)
+    return () => clearTimeout(t)
+  }, [keyRef]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const presetInfo = useMemo(() => PROVIDER_PRESETS.find((x) => x.id === preset), [preset])
   if (!p) return null
@@ -104,17 +115,27 @@ function ProviderDialog({ provider, onClose, onSaved }: { provider: AiProvider |
   function choosePreset(id: string) {
     setPreset(id)
     const x = PROVIDER_PRESETS.find((y) => y.id === id)!
-    set({ name: x.name, kind: x.kind, base_url: x.base_url, default_model: x.suggestedModel || '', models: [] })
+    set({ name: x.name, kind: x.kind, base_url: x.base_url, preset: id, default_model: RECOMMENDED[id]?.[0] || x.suggestedModel || '', models: [] })
   }
 
-  async function loadModels() {
+  async function loadModels(silent = false) {
+    if (!p) return
     setLoadingModels(true)
     try {
-      const models = await fetchModels(p!)
-      set({ models, default_model: p!.default_model && models.includes(p!.default_model) ? p!.default_model : models[0] || '' })
-      toast(`${models.length} modelos carregados.`, 'ok')
+      const models = await fetchModels(p)
+      const rec = (RECOMMENDED[preset] || []).filter((m) => models.includes(m))
+      setP((cur) =>
+        cur
+          ? {
+              ...cur,
+              models,
+              default_model: cur.default_model && models.includes(cur.default_model) ? cur.default_model : rec[0] || models[0] || '',
+            }
+          : cur,
+      )
+      if (!silent) toast(`${models.length} modelos disponíveis.`, 'ok')
     } catch (e: any) {
-      toast(e.message, 'error')
+      if (!silent) toast(e.message, 'error')
     } finally {
       setLoadingModels(false)
     }
@@ -135,15 +156,14 @@ function ProviderDialog({ provider, onClose, onSaved }: { provider: AiProvider |
   }
 
   async function save() {
-    const final = { ...p!, id: p!.id || uid() }
+    const final = { ...p!, id: p!.id || uid(), preset, models: p!.models.length ? p!.models : RECOMMENDED[preset] || [] }
+    if (!final.default_model) return toast('Escolhe um modelo.', 'error')
     if (!final.name || !final.base_url) return toast('Preenche o nome e o endereço.', 'error')
     await repo.saveProvider(final)
     toast('Fornecedor guardado.', 'ok')
     onSaved()
     onClose()
   }
-
-  const shown = p.models.filter((m) => m.toLowerCase().includes(filter.toLowerCase())).slice(0, 300)
 
   return (
     <Modal
@@ -188,7 +208,7 @@ function ProviderDialog({ provider, onClose, onSaved }: { provider: AiProvider |
           </div>
         </div>
         {p.kind === 'chatgpt' ? (
-          <ChatGptConnect />
+          <ChatGptConnect onConnected={() => loadModels(true)} />
         ) : (
           <>
         <div>
@@ -211,29 +231,25 @@ function ProviderDialog({ provider, onClose, onSaved }: { provider: AiProvider |
         <div>
           <div className="mb-1.5 flex items-center justify-between">
             <Label>Modelo padrão</Label>
-            <Button size="sm" onClick={loadModels} loading={loadingModels}>
-              Carregar modelos
+            <Button size="sm" variant="ghost" onClick={() => loadModels()} loading={loadingModels}>
+              Atualizar lista
             </Button>
           </div>
-          {p.models.length > 0 ? (
-            <>
-              <Input placeholder="Filtrar modelos…" value={filter} onChange={(e) => setFilter(e.target.value)} className="mb-2 h-8 text-xs" />
-              <Select value={p.default_model} onChange={(e) => set({ default_model: e.target.value })} size={6} className="h-36">
-                {shown.map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
-              </Select>
-            </>
+          {customModel ? (
+            <Input value={p.default_model} onChange={(e) => set({ default_model: e.target.value.trim() })} placeholder="identificador exato do modelo" />
           ) : (
-            <Input
-              value={p.default_model}
-              onChange={(e) => set({ default_model: e.target.value })}
-              placeholder={p.kind === 'chatgpt' ? 'ex.: gpt-6.2-sol' : 'ex.: gemini-2.5-flash'}
-            />
+            <ModelPicker provider={p} value={p.default_model} onChange={(m) => set({ default_model: m })} withSearch />
           )}
-          <p className="mt-1 text-xs text-muted">Para o agente, prefere modelos grandes com bom suporte a ferramentas (tool calling).</p>
+          <div className="mt-1 flex items-center justify-between gap-2 text-xs text-muted">
+            <span>
+              {p.models.length
+                ? `${p.models.length} modelos carregados da API do fornecedor.`
+                : 'A mostrar os modelos recomendados. A lista completa carrega sozinha quando a chave estiver preenchida.'}
+            </span>
+            <button type="button" className="shrink-0 underline" onClick={() => setCustomModel((c) => !c)}>
+              {customModel ? 'Voltar à lista' : 'Outro identificador'}
+            </button>
+          </div>
         </div>
         <div className="rounded-xl border border-line p-3">
           <Button size="sm" onClick={test} loading={testing}>
@@ -251,14 +267,17 @@ function ProviderDialog({ provider, onClose, onSaved }: { provider: AiProvider |
   )
 }
 
-function ChatGptConnect() {
+function ChatGptConnect({ onConnected }: { onConnected?: () => void }) {
   const [st, setSt] = useState<ChatGptStatus | null>(null)
   const [busy, setBusy] = useState(false)
   const toast = useToast()
   const refresh = useCallback(() => chatgptStatus().then(setSt), [])
   useEffect(() => {
-    refresh()
-  }, [refresh])
+    chatgptStatus().then((s) => {
+      setSt(s)
+      if (s.connected) onConnected?.()
+    })
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   async function login() {
     setBusy(true)
@@ -272,6 +291,7 @@ function ChatGptConnect() {
         if (s.connected) {
           setSt(s)
           toast(`ChatGPT ligado${s.email ? ` (${s.email})` : ''}.`, 'ok')
+          onConnected?.()
           break
         }
       }

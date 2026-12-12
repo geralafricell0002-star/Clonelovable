@@ -29,7 +29,7 @@ Sem ficheiro `.env`, a app arranca em **modo local**: os dados ficam no navegado
 
 Primeiros passos:
 
-1. Vai a **Definições → Adicionar** e escolhe, por exemplo, **Google Gemini**. Cola a chave (cria-a em https://aistudio.google.com/apikey), carrega em **Carregar modelos** e depois em **Enviar mensagem de teste**.
+1. Vai a **Definições → Adicionar** e escolhe, por exemplo, **Google Gemini**. Cola a chave (cria-a em https://aistudio.google.com/apikey). A lista de modelos carrega sozinha, com os recomendados no topo. Escolhe um e carrega em **Enviar mensagem de teste**.
 2. Volta ao **Início**, escreve uma ideia e envia.
 
 > Os modelos pequenos e gratuitos às vezes falham a usar ferramentas. Se o agente não escrever ficheiros, experimenta um modelo maior, como `gemini-2.5-flash`, `gemini-2.5-pro` ou `openai/gpt-oss-120b` (Groq).
@@ -41,7 +41,7 @@ O Forja tem o login oficial **Sign in with ChatGPT**. Com ele, os pedidos ao age
 1. Corre o Forja no teu PC com `npm run dev`. Este login **não funciona na Vercel**, porque a OpenAI só o permite em apps open-source ou alojadas localmente; para apps alojadas é preciso aprovação da OpenAI.
 2. Vai a **Definições → Adicionar** e escolhe **ChatGPT (a tua conta Plus/Pro)**.
 3. Carrega em **Entrar com ChatGPT**. Abre-se uma janela da OpenAI: entra e autoriza. O retorno é recebido em `http://127.0.0.1:1455/auth/callback`, por isso a porta 1455 tem de estar livre.
-4. Carrega em **Carregar modelos**, escolhe um modelo e guarda.
+4. Escolhe o modelo na lista (por exemplo `gpt-6.2-sol`) e guarda.
 
 Os tokens ficam no ficheiro `.forja-chatgpt.json`, na pasta do projeto. Esse ficheiro é ignorado pelo git e nunca é enviado ao navegador.
 

@@ -34,6 +34,7 @@ export interface AiProvider {
   api_key: string
   default_model: string
   models: string[]
+  preset?: string
   enabled: boolean
   created_at: string
 }

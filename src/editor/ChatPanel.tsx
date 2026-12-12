@@ -33,6 +33,7 @@ import type { AgentEvent, AgentRun, AiProvider, RunMode } from '@/lib/types'
 import { callLlm } from '@/lib/providers'
 import { cx, fmtMs, fmtTokens } from '@/lib/util'
 import { useToast } from '@/components/ui'
+import ModelPicker from '@/components/ModelPicker'
 
 const MODES: { id: RunMode; label: string; icon: typeof Hammer; hint: string }[] = [
   { id: 'build', label: 'Construir', icon: Hammer, hint: 'O agente altera os ficheiros' },
@@ -433,18 +434,11 @@ export default function ChatPanel({
               </option>
             ))}
           </select>
-          {provider && provider.models.length > 0 ? (
-            <select value={model} onChange={(e) => setModel(e.target.value)} className="h-7 min-w-0 flex-[2] rounded-lg border border-line bg-panel px-1.5 text-xs" aria-label="Modelo">
-              {!provider.models.includes(model) && model && <option value={model}>{model}</option>}
-              {provider.models.map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                </option>
-              ))}
-            </select>
-          ) : (
-            <input value={model} onChange={(e) => setModel(e.target.value)} placeholder="modelo" className="h-7 min-w-0 flex-[2] rounded-lg border border-line bg-panel px-2 text-xs" aria-label="Modelo" />
-          )}
+          {provider ? (
+            <div className="min-w-0 flex-[2]">
+              <ModelPicker provider={provider} value={model} onChange={setModel} compact />
+            </div>
+          ) : null}
         </div>
       </div>
     </div>

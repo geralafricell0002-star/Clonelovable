@@ -65,6 +65,7 @@ create table if not exists public.ai_providers (
   api_key text not null default '',
   default_model text not null default '',
   models jsonb not null default '[]'::jsonb,
+  preset text,
   enabled boolean not null default true,
   created_at timestamptz not null default now()
 );
@@ -84,3 +85,6 @@ begin
     execute format('create policy "autenticados" on public.%I for all to authenticated using (true) with check (true)', t);
   end loop;
 end $$;
+
+-- Atualização: coluna preset (para quem já tinha criado as tabelas)
+alter table public.ai_providers add column if not exists preset text;
