@@ -205,7 +205,6 @@ export default function EditorPage() {
     const ctrl = new AbortController()
     abortRef.current = ctrl
     const before = { ...filesRef.current }
-    if (run.mode === 'build' && run.step === 0) await repo.createVersion(id, `Antes: ${run.prompt.slice(0, 80)}`, before).catch(() => {})
     try {
       const done = await runAgent({
         run,
@@ -217,7 +216,9 @@ export default function EditorPage() {
         onUpdate: updateRun,
         persist: (r) => repo.saveRun(r),
       })
-      if (done.mode === 'build' && done.changed_files.length) {
+      // Versões só quando o pedido mudou ficheiros (uma "antes" e uma "depois")
+      if (done.changed_files.length) {
+        await repo.createVersion(id, `Antes: ${done.prompt.slice(0, 80)}`, before).catch(() => {})
         await repo.createVersion(id, done.summary?.slice(0, 160) || `Depois: ${done.prompt.slice(0, 80)}`, { ...filesRef.current })
         if (historyOpen) loadVersions()
       }
@@ -239,6 +240,7 @@ export default function EditorPage() {
       prompt: p.prompt,
       images: p.images,
       mode: p.mode,
+      effort: p.effort,
       provider_id: provider.id,
       provider_name: provider.name,
       model: p.model,
@@ -278,7 +280,7 @@ export default function EditorPage() {
     sessionStorage.removeItem(key)
     const prov = providers.find((x) => x.id === lastChoice.provider && x.enabled) || providers.find((x) => x.enabled)
     if (!prov) return
-    send({ prompt, mode: 'build', providerId: prov.id, model: prov.id === lastChoice.provider && lastChoice.model ? lastChoice.model : prov.default_model, images: [] })
+    send({ prompt, mode: 'build', providerId: prov.id, model: prov.id === lastChoice.provider && lastChoice.model ? lastChoice.model : prov.default_model, images: [], effort: (localStorage.getItem('forja-effort') as 'low') || 'low' })
   }, [project, providers]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------- versões ----------

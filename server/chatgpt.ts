@@ -254,6 +254,7 @@ export async function chat(req: LlmRequest): Promise<LlmResponse> {
   const { instructions, input } = toResponsesInput(req.messages)
   const body: Record<string, unknown> = { model: normalizeModel(req.model), input, store: false, stream: true }
   if (instructions) body.instructions = instructions
+  if (req.reasoning_effort) body.reasoning = { effort: req.reasoning_effort }
   if (req.tools?.length) body.tools = req.tools.map((t) => ({ type: 'function', name: t.name, description: t.description, parameters: t.parameters }))
   const res = await fetch(`${RESOURCE}/responses`, {
     method: 'POST',

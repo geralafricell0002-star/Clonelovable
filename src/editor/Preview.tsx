@@ -85,6 +85,7 @@ export default function Preview({ files, template, version }: { files: Record<st
     <div className={cx('flex h-full flex-col bg-panel-2', full && 'fixed inset-0 z-50')}>
       <SandpackProvider
         key={`${template}:${version}`}
+        className="forja-sp"
         template="vite-react-ts"
         files={initial}
         theme={getTheme() === 'dark' ? 'dark' : 'light'}

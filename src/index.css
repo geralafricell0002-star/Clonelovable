@@ -97,6 +97,7 @@ body {
 }
 .orb { animation: orb 6s ease-in-out infinite; }
 
-/* Sandpack ocupa toda a altura disponível */
-.sp-wrapper, .sp-preview, .sp-preview-container, .sp-preview-iframe, .sp-stack { height: 100% !important; }
-.sp-preview-container { flex: 1; }
+/* Sandpack ocupa toda a altura disponível (o provider cria um .sp-wrapper intermédio) */
+.forja-sp.sp-wrapper { display: flex !important; flex-direction: column; flex: 1 1 0%; min-height: 0; height: 100%; }
+.forja-sp .sp-preview, .forja-sp .sp-stack { height: 100% !important; }
+.forja-sp .sp-preview-container, .forja-sp .sp-preview-iframe { flex: 1 1 0%; min-height: 0; height: auto !important; }

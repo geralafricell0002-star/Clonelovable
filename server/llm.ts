@@ -37,6 +37,7 @@ export interface LlmRequest {
   tools?: ToolDef[]
   max_tokens?: number
   temperature?: number
+  reasoning_effort?: 'low' | 'medium' | 'high'
 }
 
 export interface LlmResponse {
@@ -122,6 +123,7 @@ async function callOpenAi(req: LlmRequest): Promise<LlmResponse> {
     max_tokens: req.max_tokens ?? 8192,
   }
   if (req.temperature !== undefined) body.temperature = req.temperature
+  if (req.reasoning_effort) body.reasoning_effort = req.reasoning_effort
   if (req.tools?.length) {
     body.tools = req.tools.map((t) => ({
       type: 'function',

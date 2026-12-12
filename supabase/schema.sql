@@ -38,6 +38,7 @@ create table if not exists public.agent_runs (
   prompt text not null,
   images jsonb,
   mode text not null,
+  effort text,
   provider_id text,
   provider_name text,
   model text,
@@ -88,3 +89,4 @@ end $$;
 
 -- Atualização: coluna preset (para quem já tinha criado as tabelas)
 alter table public.ai_providers add column if not exists preset text;
+alter table public.agent_runs add column if not exists effort text;

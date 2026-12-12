@@ -50,26 +50,40 @@ const TOOLS: Record<string, ToolDef> = {
 }
 
 const toolsFor = (mode: RunMode): ToolDef[] =>
-  mode === 'build'
+  mode === 'build' || mode === 'auto'
     ? [TOOLS.list_files, TOOLS.read_file, TOOLS.write_file, TOOLS.delete_file, TOOLS.finish]
     : [TOOLS.list_files, TOOLS.read_file, TOOLS.finish]
+
+function nowContext() {
+  const d = new Date()
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone
+  const local = d.toLocaleString('pt-PT', { dateStyle: 'full', timeStyle: 'short' })
+  return `Data e hora atuais do utilizador: ${local} (fuso horário ${tz}; UTC ${d.toISOString()}).`
+}
 
 function systemPrompt(mode: RunMode, template: string, agentsMd?: string) {
   const base = `És o agente do Forja, um engenheiro front-end experiente que trabalha dentro de um editor de sites no navegador.
 O projeto atual usa o template "${template}" (${template === 'static' ? 'HTML, CSS e JavaScript puros' : 'React 18 + TypeScript + Vite, com Tailwind por CDN'}).
 A pré-visualização corre automaticamente: não há terminal, não podes executar comandos nem instalar pacotes manualmente.
-Responde sempre em português.`
+Responde sempre em português, de forma natural e direta.
+${nowContext()}`
   const byMode: Record<RunMode, string> = {
+    auto: `MODO AUTOMÁTICO: decide tu o que o utilizador quer.
+- Se for uma saudação, pergunta, dúvida ou conversa (ex.: "olá", "que horas são?", "o que achas deste design?", "como funciona X?"), RESPONDE APENAS COM TEXTO, sem usar ferramentas e sem alterar ficheiros. Responde ao que foi perguntado, mesmo que não tenha a ver com o projeto.
+- Só alteras ficheiros quando o utilizador pedir claramente para criar, construir, mudar, corrigir ou acrescentar algo ao projeto.
+- Quando alterares ficheiros: lê antes de editar (se o conteúdo não estiver já abaixo), envia SEMPRE ficheiros completos em write_file, faz interfaces bonitas, responsivas e acessíveis, e termina com finish e um resumo curto.
+- Sê eficiente: agrupa várias alterações na mesma rodada (podes chamar várias ferramentas de uma vez).`,
     build: `MODO CONSTRUIR: implementa o pedido alterando os ficheiros.
 Regras:
 - Antes de alterar um ficheiro existente, lê-o com read_file.
 - Em write_file envia SEMPRE o ficheiro COMPLETO.
 - Divide a interface em componentes pequenos quando fizer sentido.
+- Sê eficiente: os ficheiros principais já vêm incluídos abaixo; não os leias de novo. Agrupa várias escritas na mesma rodada.
 - Não uses dependências que não estejam no package.json; se precisares de uma, adiciona-a também ao package.json.
 - Cria interfaces bonitas, modernas, responsivas e acessíveis, com conteúdo realista (nada de "lorem ipsum").
 - Quando terminares, chama finish com um resumo curto (2 a 4 frases) do que mudou.`,
     plan: `MODO PLANO: não alteres ficheiros. Lê o que precisares e chama finish com um plano claro em markdown (passos numerados, ficheiros a criar/alterar, decisões).`,
-    chat: `MODO CONVERSA: responde a perguntas sobre o projeto ou dá conselhos. Podes ler ficheiros, mas não os alteres. Chama finish com a tua resposta final.`,
+    chat: `MODO CONVERSA: conversa normalmente e responde a qualquer pergunta (sobre o projeto ou não). Podes ler ficheiros se precisares, mas NUNCA os alteres. Responde diretamente em texto.`,
   }
   return `${base}\n\n${byMode[mode]}${agentsMd ? `\n\nInstruções do projeto (AGENTS.md):\n${agentsMd}` : ''}`
 }
@@ -110,11 +124,24 @@ function initialMessages(ctx: RunContext): ChatMessage[] {
     .slice(-4)
     .map((r) => `• Pedido: ${r.prompt.slice(0, 300)}\n  Resultado: ${(r.summary || '').slice(0, 400)}`)
     .join('\n')
+  // Inclui logo o conteúdo dos ficheiros pequenos e importantes, para poupar rodadas de leitura
+  let budget = 40_000
+  const included: string[] = []
+  const priority = (p: string) => (/^(src\/App\.tsx|index\.html|src\/main\.tsx|style\.css|script\.js|src\/index\.css)$/.test(p) ? 0 : /^src\/.*\.(tsx?|css)$/.test(p) ? 1 : 2)
+  if (ctx.run.mode !== 'chat') {
+    for (const f of [...ctx.files.list()].sort((a, b) => priority(a.path) - priority(b.path) || a.size - b.size)) {
+      if (priority(f.path) > 1 || f.size > 12_000 || f.size > budget) continue
+      const c = ctx.files.read(f.path)
+      if (c === undefined) continue
+      included.push(`### ${f.path}\n\`\`\`\n${c}\n\`\`\``)
+      budget -= f.size
+    }
+  }
   const user = `${ctx.run.prompt}
 
 ---
 Ficheiros atuais do projeto:
-${list || '(nenhum)'}${recent ? `\n\nPedidos anteriores neste projeto:\n${recent}` : ''}`
+${list || '(nenhum)'}${included.length ? `\n\nConteúdo atual dos ficheiros principais (já não precisas de os ler):\n${included.join('\n\n')}` : ''}${recent ? `\n\nPedidos anteriores neste projeto:\n${recent}` : ''}`
   return [
     { role: 'system', content: systemPrompt(ctx.run.mode, ctx.template, agentsMd) },
     { role: 'user', content: user, images: ctx.run.images?.length ? ctx.run.images : undefined },
@@ -191,7 +218,7 @@ export async function runAgent(ctx: RunContext): Promise<AgentRun> {
     while (run.step < run.rounds_cap) {
       if (ctx.signal.aborted) throw new DOMException('cancelado', 'AbortError')
       const t0 = Date.now()
-      const res = await callLlm(ctx.provider, run.model, run.messages, tools, ctx.signal)
+      const res = await callLlm(ctx.provider, run.model, run.messages, tools, ctx.signal, run.effort)
       run.step += 1
       run.tokens_in += res.usage.input || 0
       run.tokens_out += res.usage.output || 0
@@ -236,7 +263,7 @@ export async function runAgent(ctx: RunContext): Promise<AgentRun> {
       run.status = 'paused'
       event('info', `Pausado após ${run.step} rodadas. Carrega em "Continuar" para seguir.`)
     } else {
-      event('done', run.mode === 'build' ? 'Concluído' : 'Resposta pronta', run.summary || undefined)
+      event('done', run.changed_files.length ? 'Concluído' : 'Resposta pronta', run.summary || undefined)
     }
   } catch (e: any) {
     if (e?.name === 'AbortError' || ctx.signal.aborted) {

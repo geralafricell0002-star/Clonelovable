@@ -95,14 +95,20 @@ async function postJson<T>(url: string, body: unknown, signal?: AbortSignal): Pr
   return j as T
 }
 
+// Fornecedores que aceitam o parâmetro de esforço de raciocínio
+const EFFORT_PRESETS = new Set(['chatgpt', 'openai', 'groq', 'gemini', 'cerebras'])
+export const supportsEffort = (p: AiProvider) => EFFORT_PRESETS.has(presetFor(p))
+
 export function callLlm(
   provider: AiProvider,
   model: string,
   messages: ChatMessage[],
   tools?: ToolDef[],
   signal?: AbortSignal,
+  effort?: 'low' | 'medium' | 'high',
 ): Promise<LlmResult> {
-  return postJson<LlmResult>('/api/llm', { provider: providerPayload(provider), model, messages, tools }, signal)
+  const reasoning_effort = effort && supportsEffort(provider) ? effort : undefined
+  return postJson<LlmResult>('/api/llm', { provider: providerPayload(provider), model, messages, tools, reasoning_effort }, signal)
 }
 
 export async function fetchModels(provider: AiProvider): Promise<string[]> {

@@ -39,7 +39,8 @@ export interface AiProvider {
   created_at: string
 }
 
-export type RunMode = 'chat' | 'plan' | 'build'
+export type RunMode = 'auto' | 'chat' | 'plan' | 'build'
+export type Effort = 'low' | 'medium' | 'high'
 export type RunStatus = 'running' | 'done' | 'failed' | 'cancelled' | 'paused'
 
 export type EventKind = 'text' | 'read' | 'write' | 'delete' | 'list' | 'error' | 'info' | 'done'
@@ -73,6 +74,7 @@ export interface AgentRun {
   prompt: string
   images?: string[]
   mode: RunMode
+  effort?: Effort
   provider_id: string
   provider_name: string
   model: string

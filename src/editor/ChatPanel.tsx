@@ -26,16 +26,18 @@ import {
   Play,
   RotateCcw,
   Square,
+  Sparkles,
   Wand2,
   X,
 } from 'lucide-react'
-import type { AgentEvent, AgentRun, AiProvider, RunMode } from '@/lib/types'
-import { callLlm } from '@/lib/providers'
+import type { AgentEvent, AgentRun, AiProvider, Effort, RunMode } from '@/lib/types'
+import { callLlm, supportsEffort } from '@/lib/providers'
 import { cx, fmtMs, fmtTokens } from '@/lib/util'
 import { useToast } from '@/components/ui'
 import ModelPicker from '@/components/ModelPicker'
 
 const MODES: { id: RunMode; label: string; icon: typeof Hammer; hint: string }[] = [
+  { id: 'auto', label: 'Auto', icon: Sparkles, hint: 'O agente decide: responde no chat ou altera o projeto' },
   { id: 'build', label: 'Construir', icon: Hammer, hint: 'O agente altera os ficheiros' },
   { id: 'plan', label: 'Plano', icon: Lightbulb, hint: 'Propõe um plano sem alterar nada' },
   { id: 'chat', label: 'Conversa', icon: MessageSquare, hint: 'Perguntas e conselhos' },
@@ -47,6 +49,7 @@ export interface SendPayload {
   providerId: string
   model: string
   images: string[]
+  effort: Effort
 }
 
 const EVENT_ICON: Record<AgentEvent['kind'], typeof Eye> = {
@@ -69,7 +72,7 @@ function RunCard({ run, onRetry, onContinue, working }: { run: AgentRun; onRetry
   const texts = run.events.filter((e) => e.kind === 'text')
   const lastText = run.summary || texts[texts.length - 1]?.title || ''
   const dur = run.finished_at ? new Date(run.finished_at).getTime() - new Date(run.created_at).getTime() : Date.now() - new Date(run.created_at).getTime()
-  const mode = MODES.find((m) => m.id === run.mode)!
+  const mode = MODES.find((m) => m.id === run.mode) || MODES[0]
   const toast = useToast()
 
   return (
@@ -208,7 +211,10 @@ export default function ChatPanel({
   onContinue: (run: AgentRun) => void
 }) {
   const [text, setText] = useState('')
-  const [mode, setMode] = useState<RunMode>('build')
+  const [mode, setMode] = useState<RunMode>(() => (localStorage.getItem('forja-mode') as RunMode) || 'auto')
+  const [effort, setEffort] = useState<Effort>(() => (localStorage.getItem('forja-effort') as Effort) || 'low')
+  useEffect(() => localStorage.setItem('forja-mode', mode), [mode])
+  useEffect(() => localStorage.setItem('forja-effort', effort), [effort])
   const [providerId, setProviderId] = useState('')
   const [model, setModel] = useState('')
   const [images, setImages] = useState<string[]>([])
@@ -240,7 +246,7 @@ export default function ChatPanel({
     const prompt = text.trim()
     if (!prompt || working) return
     if (!provider) return toast('Configura um fornecedor de IA em Definições.', 'error')
-    onSend({ prompt, mode, providerId: provider.id, model: model || provider.default_model, images })
+    onSend({ prompt, mode, providerId: provider.id, model: model || provider.default_model, images, effort })
     setText('')
     setImages([])
     setAtBottom(true)
@@ -340,7 +346,7 @@ export default function ChatPanel({
             run={r}
             working={working}
             onContinue={() => onContinue(r)}
-            onRetry={() => provider && onSend({ prompt: r.prompt, mode: r.mode, providerId: provider.id, model: model || provider.default_model, images: r.images || [] })}
+            onRetry={() => provider && onSend({ prompt: r.prompt, mode: r.mode, providerId: provider.id, model: model || provider.default_model, images: r.images || [], effort })}
           />
         ))}
       </div>
@@ -360,6 +366,34 @@ export default function ChatPanel({
 
       <div className="shrink-0 border-t border-line p-3">
         {lastRun?.status === 'failed' && !working && <p className="mb-2 text-xs text-muted">O último pedido falhou. Podes repeti-lo ou trocar de modelo.</p>}
+        <div className="mb-2 flex items-center gap-1">
+          {MODES.map((m) => (
+            <button
+              key={m.id}
+              onClick={() => setMode(m.id)}
+              title={m.hint}
+              className={cx(
+                'flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] transition',
+                mode === m.id ? 'border-accent bg-accent-soft font-medium text-fg' : 'border-line text-muted hover:text-fg',
+              )}
+            >
+              <m.icon className="size-3" /> {m.label}
+            </button>
+          ))}
+          {provider && supportsEffort(provider) && (
+            <select
+              value={effort}
+              onChange={(e) => setEffort(e.target.value as Effort)}
+              className="ml-auto h-6 rounded-full border border-line bg-panel px-1.5 text-[11px] text-muted"
+              title="Esforço de raciocínio: mais baixo = mais rápido"
+              aria-label="Velocidade"
+            >
+              <option value="low">⚡ Rápido</option>
+              <option value="medium">Equilibrado</option>
+              <option value="high">Profundo</option>
+            </select>
+          )}
+        </div>
         <div className="rounded-2xl border border-line bg-panel focus-within:border-accent">
           {images.length > 0 && (
             <div className="flex gap-2 px-3 pt-3">
@@ -384,7 +418,15 @@ export default function ChatPanel({
             }}
             onPaste={(e) => addImages(e.clipboardData.files)}
             rows={3}
-            placeholder={working ? 'O agente está a trabalhar…' : 'Responde ou pede a próxima alteração… (Enter envia, Shift+Enter nova linha)'}
+            placeholder={
+              working
+                ? 'O agente está a trabalhar…'
+                : mode === 'chat'
+                  ? 'Conversa com a IA… (não altera o projeto)'
+                  : mode === 'auto'
+                    ? 'Pergunta algo ou pede uma alteração… (Enter envia)'
+                    : 'Descreve o que queres construir ou mudar… (Enter envia)'
+            }
             className="w-full resize-none bg-transparent px-3 pt-3 text-sm outline-none placeholder:text-muted/70"
           />
           <div className="flex items-center gap-1 px-2 pb-2">
@@ -398,13 +440,6 @@ export default function ChatPanel({
             <button className={cx('rounded-lg p-1.5 hover:bg-panel-2', listening ? 'text-danger' : 'text-muted hover:text-fg')} title={listening ? 'Parar ditado' : 'Ditado por voz'} onClick={toggleDictation}>
               {listening ? <MicOff className="size-4" /> : <Mic className="size-4" />}
             </button>
-            <select value={mode} onChange={(e) => setMode(e.target.value as RunMode)} className="ml-1 h-7 rounded-lg border border-line bg-panel-2 px-1.5 text-xs" title={MODES.find((m) => m.id === mode)?.hint}>
-              {MODES.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
             <div className="ml-auto" />
             {working ? (
               <button onClick={onStop} className="flex size-8 items-center justify-center rounded-full bg-danger text-white" aria-label="Parar o agente" title="Parar">
