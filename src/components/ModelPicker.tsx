@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import type { AiProvider } from '@/lib/types'
-import { modelOptions } from '@/lib/providers'
+import { SPEED_HINT, modelOptions } from '@/lib/providers'
 import { cx } from '@/lib/util'
 
 // Seletor de modelo: recomendados primeiro, depois todos os que a API do fornecedor devolveu.
@@ -52,6 +52,7 @@ export default function ModelPicker({
             {rec.map((m) => (
               <option key={`r-${m}`} value={m}>
                 {m}
+                {SPEED_HINT[m] ? ` · ${SPEED_HINT[m]}` : ''}
               </option>
             ))}
           </optgroup>
@@ -61,6 +62,7 @@ export default function ModelPicker({
             {rest.map((m) => (
               <option key={`o-${m}`} value={m}>
                 {m}
+                {SPEED_HINT[m] ? ` · ${SPEED_HINT[m]}` : ''}
               </option>
             ))}
           </optgroup>

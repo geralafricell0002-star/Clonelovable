@@ -6,15 +6,33 @@ export const RECOMMENDED: Record<string, string[]> = {
   chatgpt: ['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-sol'],
   openai: ['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-sol'],
   anthropic: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-2'],
-  gemini: ['gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-pro', 'gemini-2.5-flash'],
+  // ordem por rapidez medida (dez/2026, nível gratuito): os 3.7/3.8 levavam 30–50 s por resposta
+  gemini: ['gemini-3-flash-preview', 'gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.5-flash', 'gemini-3.7-flash', 'gemini-3.8-flash'],
   groq: ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'moonshotai/kimi-k2-instruct-0905', 'llama-3.3-70b-versatile', 'qwen/qwen3-32b'],
   cerebras: ['gpt-oss-120b', 'qwen-3.8-27b'],
   mistral: ['mistral-large-latest', 'mistral-medium-latest', 'codestral-latest', 'mistral-small-latest'],
   openrouter: ['openai/gpt-oss-120b:free', 'qwen/qwen3-coder:free', 'moonshotai/kimi-k2:free', 'deepseek/deepseek-chat-v3.1:free'],
 }
 
+// Indicação de velocidade mostrada no seletor (medida com pedidos reais)
+export const SPEED_HINT: Record<string, string> = {
+  'gemini-3-flash-preview': 'rápido',
+  'gemini-3.6-flash': 'rápido',
+  'gemini-3.5-flash-lite': 'muito rápido',
+  'gemini-3.1-flash-lite': 'muito rápido',
+  'gemini-3.5-flash': 'médio',
+  'gemini-3.7-flash': 'lento',
+  'gemini-3.8-flash': 'muito lento',
+  'openai/gpt-oss-20b': 'muito rápido',
+  'openai/gpt-oss-120b': 'rápido',
+  'gpt-oss-120b': 'muito rápido',
+  'claude-haiku-5-5': 'rápido',
+  'claude-opus-5-5': 'lento',
+  'gpt-6.2-astra': 'lento',
+}
+
 // Esconde modelos que não servem para conversa/agente (áudio, imagem, embeddings…)
-const NON_CHAT = /(embed|tts|whisper|transcri|audio|speech|image|imagen|veo|video|omni-flash|live|moderation|guard|rerank|robotics|banana|dall-e|sora|realtime|search-preview|aqa)/i
+const NON_CHAT = /(embed|tts|whisper|transcri|audio|speech|image|imagen|veo|video|omni-flash|live|moderation|guard|rerank|robotics|banana|dall-e|sora|realtime|search-preview|aqa|computer-use|customtools|translate)/i
 export const isChatModel = (m: string) => !NON_CHAT.test(m)
 
 export function presetFor(p: Pick<AiProvider, 'kind' | 'base_url'> & { preset?: string }): string {
@@ -47,7 +65,7 @@ export interface ProviderPreset {
 export const PROVIDER_PRESETS: ProviderPreset[] = [
   { id: 'chatgpt', name: 'ChatGPT (a tua conta Plus/Pro)', kind: 'chatgpt', base_url: 'https://api.openai.com/v1', needsKey: false, note: 'Usa o teu plano ChatGPT através do login oficial. Só funciona com o Forja a correr no teu PC (npm run dev).' },
   { id: 'groq', name: 'Groq', kind: 'openai_compat', base_url: 'https://api.groq.com/openai/v1', needsKey: true, keyUrl: 'https://console.groq.com/keys', suggestedModel: 'openai/gpt-oss-120b', note: 'Gratuito com limites. Muito rápido.' },
-  { id: 'gemini', name: 'Google Gemini', kind: 'openai_compat', base_url: 'https://generativelanguage.googleapis.com/v1beta/openai', needsKey: true, keyUrl: 'https://aistudio.google.com/apikey', suggestedModel: 'gemini-2.5-flash', note: 'Nível gratuito generoso. Bom com ferramentas.' },
+  { id: 'gemini', name: 'Google Gemini', kind: 'openai_compat', base_url: 'https://generativelanguage.googleapis.com/v1beta/openai', needsKey: true, keyUrl: 'https://aistudio.google.com/apikey', suggestedModel: 'gemini-3-flash-preview', note: 'Nível gratuito. Recomendado: gemini-3-flash-preview (rápido). Os 3.7/3.8 são lentos no plano gratuito.' },
   { id: 'openrouter', name: 'OpenRouter', kind: 'openai_compat', base_url: 'https://openrouter.ai/api/v1', needsKey: true, keyUrl: 'https://openrouter.ai/keys', note: 'Usa modelos com o sufixo :free para não pagar.' },
   { id: 'cerebras', name: 'Cerebras', kind: 'openai_compat', base_url: 'https://api.cerebras.ai/v1', needsKey: true, keyUrl: 'https://cloud.cerebras.ai', note: 'Gratuito com limites. Muito rápido.' },
   { id: 'sambanova', name: 'SambaNova', kind: 'openai_compat', base_url: 'https://api.sambanova.ai/v1', needsKey: true, keyUrl: 'https://cloud.sambanova.ai/apis' },

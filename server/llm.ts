@@ -67,16 +67,38 @@ function friendlyError(status: number, body: string): string {
   if (status === 401 || status === 403) return `Chave inválida ou sem permissão (${status}). ${detail}`
   if (status === 404) return `Modelo ou endereço não encontrado (404). ${detail}`
   if (status === 429) return `Limite de pedidos ou quota atingido (429). Espere um pouco ou troque de fornecedor. ${detail}`
+  if (status === 503) return `O modelo está sobrecarregado neste momento (503). Escolhe outro modelo (ex.: gemini-3-flash-preview) ou tenta daqui a pouco.`
   if (status >= 500) return `O fornecedor está com problemas (${status}). ${detail}`
   return `Erro ${status}: ${detail}`
 }
 
+const TIMEOUT_MS = 150_000
+
 async function post(url: string, headers: Record<string, string>, body: unknown) {
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', ...headers },
-    body: JSON.stringify(body),
-  })
+  // Tenta de novo uma vez quando o fornecedor está sobrecarregado (503/502) ou a responder com erro temporário
+  for (let attempt = 0; ; attempt++) {
+    let res: Response
+    try {
+      res = await fetch(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...headers },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      })
+    } catch (e: any) {
+      if (e?.name === 'TimeoutError' || e?.name === 'AbortError')
+        throw new HttpError(504, `O modelo demorou mais de ${TIMEOUT_MS / 1000} s a responder. Escolhe um modelo mais rápido (ex.: gemini-3-flash-preview) ou o modo ⚡ Rápido.`)
+      throw new HttpError(502, `Não foi possível contactar o fornecedor: ${e?.message || e}`)
+    }
+    if ((res.status === 503 || res.status === 502) && attempt === 0) {
+      await new Promise((r) => setTimeout(r, 1500))
+      continue
+    }
+    return parseResponse(res)
+  }
+}
+
+async function parseResponse(res: Response) {
   const text = await res.text()
   if (!res.ok) throw new HttpError(res.status, friendlyError(res.status, text))
   try {

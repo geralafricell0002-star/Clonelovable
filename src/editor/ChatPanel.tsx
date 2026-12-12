@@ -63,8 +63,18 @@ const EVENT_ICON: Record<AgentEvent['kind'], typeof Eye> = {
   done: CheckCircle2,
 }
 
+function useTick(active: boolean) {
+  const [, set] = useState(0)
+  useEffect(() => {
+    if (!active) return
+    const t = setInterval(() => set((x) => x + 1), 1000)
+    return () => clearInterval(t)
+  }, [active])
+}
+
 function RunCard({ run, onRetry, onContinue, working }: { run: AgentRun; onRetry: () => void; onContinue: () => void; working: boolean }) {
   const [open, setOpen] = useState(run.status === 'running')
+  useTick(run.status === 'running')
   useEffect(() => {
     if (run.status === 'running') setOpen(true)
   }, [run.status])
@@ -167,7 +177,7 @@ function RunCard({ run, onRetry, onContinue, working }: { run: AgentRun; onRetry
         <div className="mt-3 flex items-center gap-3 border-t border-line pt-2 text-[11px] text-muted">
           {run.status === 'running' ? (
             <span className="flex items-center gap-1 text-accent">
-              <Loader2 className="size-3 animate-spin" /> A trabalhar… rodada {run.step + 1}
+              <Loader2 className="size-3 animate-spin" /> {run.step === 0 && !run.events.length ? 'À espera do modelo…' : `A trabalhar… rodada ${run.step + 1}`}
             </span>
           ) : run.status === 'done' ? (
             <span className="flex items-center gap-1 text-ok">
@@ -182,7 +192,8 @@ function RunCard({ run, onRetry, onContinue, working }: { run: AgentRun; onRetry
           ) : (
             <span>Parado</span>
           )}
-          <span>{fmtMs(Math.max(0, dur))}</span>
+          <span className={cx(run.status === 'running' && dur > 30000 && 'text-accent')}>{fmtMs(Math.max(0, dur))}</span>
+          {run.status === 'running' && dur > 30000 && <span className="text-accent">· modelo lento? experimenta um mais rápido</span>}
           <span>{fmtTokens(run.tokens_in + run.tokens_out)} tokens</span>
           {run.changed_files.length > 0 && <span>{run.changed_files.length} ficheiro(s)</span>}
         </div>
