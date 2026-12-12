@@ -12,6 +12,7 @@ export interface ProviderPreset {
 }
 
 export const PROVIDER_PRESETS: ProviderPreset[] = [
+  { id: 'chatgpt', name: 'ChatGPT (a tua conta Plus/Pro)', kind: 'chatgpt', base_url: 'https://api.openai.com/v1', needsKey: false, note: 'Usa o teu plano ChatGPT através do login oficial. Só funciona com o Forja a correr no teu PC (npm run dev).' },
   { id: 'groq', name: 'Groq', kind: 'openai_compat', base_url: 'https://api.groq.com/openai/v1', needsKey: true, keyUrl: 'https://console.groq.com/keys', suggestedModel: 'openai/gpt-oss-120b', note: 'Gratuito com limites. Muito rápido.' },
   { id: 'gemini', name: 'Google Gemini', kind: 'openai_compat', base_url: 'https://generativelanguage.googleapis.com/v1beta/openai', needsKey: true, keyUrl: 'https://aistudio.google.com/apikey', suggestedModel: 'gemini-2.5-flash', note: 'Nível gratuito generoso. Bom com ferramentas.' },
   { id: 'openrouter', name: 'OpenRouter', kind: 'openai_compat', base_url: 'https://openrouter.ai/api/v1', needsKey: true, keyUrl: 'https://openrouter.ai/keys', note: 'Usa modelos com o sufixo :free para não pagar.' },
@@ -74,4 +75,30 @@ export function callLlm(
 export async function fetchModels(provider: AiProvider): Promise<string[]> {
   const j = await postJson<{ models: string[] }>('/api/models', { provider: providerPayload(provider) })
   return j.models
+}
+
+// ---------- Sign in with ChatGPT (servidor local) ----------
+export interface ChatGptStatus {
+  available: boolean
+  connected: boolean
+  email?: string | null
+  error?: string
+}
+
+export async function chatgptStatus(): Promise<ChatGptStatus> {
+  try {
+    const res = await fetch('/api/chatgpt/status', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
+    return (await res.json()) as ChatGptStatus
+  } catch {
+    return { available: false, connected: false, error: 'API indisponível.' }
+  }
+}
+
+export async function chatgptLogin(): Promise<string> {
+  const j = await postJson<{ url: string }>('/api/chatgpt/login', { return_to: `${location.origin}/definicoes` })
+  return j.url
+}
+
+export async function chatgptLogout() {
+  await postJson('/api/chatgpt/logout', {})
 }

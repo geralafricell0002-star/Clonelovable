@@ -1,7 +1,7 @@
 // Proxy de IA sem estado: recebe a configuração do fornecedor + mensagens e devolve
 // a resposta normalizada. Usado pela Vercel (api/*.ts) e pelo servidor de dev (vite.config.ts).
 
-export type ProviderKind = 'openai_compat' | 'anthropic'
+export type ProviderKind = 'openai_compat' | 'anthropic' | 'chatgpt'
 
 export interface ProviderConfig {
   kind: ProviderKind
@@ -224,7 +224,7 @@ async function callAnthropic(req: LlmRequest): Promise<LlmResponse> {
 }
 
 export async function chat(req: LlmRequest): Promise<LlmResponse> {
-  if (!req?.provider?.base_url || !req.model) throw new HttpError(400, 'Fornecedor ou modelo em falta.')
+  if (!req?.provider || (!req.provider.base_url && req.provider.kind !== 'chatgpt') || !req.model) throw new HttpError(400, 'Fornecedor ou modelo em falta.')
   return req.provider.kind === 'anthropic' ? callAnthropic(req) : callOpenAi(req)
 }
 
@@ -253,15 +253,38 @@ export async function listModels(provider: ProviderConfig): Promise<string[]> {
   return [...new Set(ids)].sort()
 }
 
+// Módulo opcional do "Sign in with ChatGPT" (só existe no servidor local, ver vite.config.ts)
+export interface ChatGptModule {
+  status(): unknown
+  startLogin(returnTo: string): unknown
+  logout(): void
+  listModels(): Promise<string[]>
+  chat(req: LlmRequest): Promise<LlmResponse>
+}
+
+const NOT_LOCAL =
+  'O login com ChatGPT só funciona quando o Forja corre no teu PC (npm run dev). Na Vercel usa um fornecedor com chave de API.'
+
 // Adaptador genérico Request -> Response (Web API), usado pela Vercel e pelo Vite
-export async function handle(pathname: string, request: Request): Promise<Response> {
+export async function handle(pathname: string, request: Request, chatgpt?: ChatGptModule): Promise<Response> {
   const json = (data: unknown, status = 200) =>
     new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } })
   if (request.method !== 'POST') return json({ error: 'Use POST.' }, 405)
   try {
-    const body = (await request.json()) as any
-    if (pathname.endsWith('/llm')) return json(await chat(body))
-    if (pathname.endsWith('/models')) return json({ models: await listModels(body.provider) })
+    const body = (await request.json().catch(() => ({}))) as any
+    if (pathname.startsWith('/api/chatgpt/')) {
+      if (!chatgpt) return json({ available: false, connected: false, error: NOT_LOCAL }, pathname.endsWith('/status') ? 200 : 400)
+      if (pathname.endsWith('/status')) return json(chatgpt.status())
+      if (pathname.endsWith('/login')) return json(chatgpt.startLogin(String(body.return_to || 'http://localhost:5173/definicoes')))
+      if (pathname.endsWith('/logout')) {
+        chatgpt.logout()
+        return json({ ok: true })
+      }
+    }
+    const isChatGpt = body?.provider?.kind === 'chatgpt'
+    if (isChatGpt && !chatgpt) throw new HttpError(400, NOT_LOCAL)
+    if (pathname.endsWith('/llm')) return json(isChatGpt ? await chatgpt!.chat(body) : await chat(body))
+    if (pathname.endsWith('/models')) return json({ models: isChatGpt ? await chatgpt!.listModels() : await listModels(body.provider) })
     return json({ error: 'Rota desconhecida.' }, 404)
   } catch (e: any) {
     const status = e instanceof HttpError ? e.status : 500

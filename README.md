@@ -4,7 +4,7 @@ Escreves uma ideia e um agente de IA cria e altera o site por ti. Vês o resulta
 
 - **Projetos:** React + Vite (TypeScript) ou HTML/CSS/JS estático.
 - **Agente:** três modos, **Construir**, **Plano** e **Conversa**. Lê, cria, edita e apaga ficheiros em rodadas (até 16 de cada vez) e pode continuar a partir do ponto em que pausou.
-- **IA:** usa as tuas chaves de **Groq, Google Gemini, OpenRouter, Cerebras, SambaNova, NVIDIA NIM, Mistral, Cohere, Cloudflare Workers AI, Ollama, OpenAI, Anthropic** ou de qualquer API compatível com OpenAI.
+- **IA:** usa a tua **conta ChatGPT Plus/Pro** (login oficial, só no `npm run dev`) ou as tuas chaves de **Groq, Google Gemini, OpenRouter, Cerebras, SambaNova, NVIDIA NIM, Mistral, Cohere, Cloudflare Workers AI, Ollama, OpenAI, Anthropic** ou de qualquer API compatível com OpenAI.
 - **Prévia ao vivo:**
   - Os projetos React correm no navegador com Sandpack.
   - Os projetos estáticos usam um iframe local.
@@ -33,6 +33,19 @@ Primeiros passos:
 2. Volta ao **Início**, escreve uma ideia e envia.
 
 > Os modelos pequenos e gratuitos às vezes falham a usar ferramentas. Se o agente não escrever ficheiros, experimenta um modelo maior, como `gemini-2.5-flash`, `gemini-2.5-pro` ou `openai/gpt-oss-120b` (Groq).
+
+## 1.1 Usar a tua conta ChatGPT Plus/Pro (só no teu PC)
+
+O Forja tem o login oficial **Sign in with ChatGPT**. Com ele, os pedidos ao agente gastam a quota do teu plano ChatGPT, em vez de usarem uma chave de API.
+
+1. Corre o Forja no teu PC com `npm run dev`. Este login **não funciona na Vercel**, porque a OpenAI só o permite em apps open-source ou alojadas localmente; para apps alojadas é preciso aprovação da OpenAI.
+2. Vai a **Definições → Adicionar** e escolhe **ChatGPT (a tua conta Plus/Pro)**.
+3. Carrega em **Entrar com ChatGPT**. Abre-se uma janela da OpenAI: entra e autoriza. O retorno é recebido em `http://127.0.0.1:1455/auth/callback`, por isso a porta 1455 tem de estar livre.
+4. Carrega em **Carregar modelos**, escolhe um modelo e guarda.
+
+Os tokens ficam no ficheiro `.forja-chatgpt.json`, na pasta do projeto. Esse ficheiro é ignorado pelo git e nunca é enviado ao navegador.
+
+> Não uses cookies de sessão do ChatGPT: é contra os termos da OpenAI e pode levar ao bloqueio da conta. Usa só este login oficial.
 
 ## 2. Ligar ao Supabase (dados na nuvem e login)
 

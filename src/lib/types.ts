@@ -24,7 +24,7 @@ export interface Version {
   created_at: string
 }
 
-export type ProviderKind = 'openai_compat' | 'anthropic'
+export type ProviderKind = 'openai_compat' | 'anthropic' | 'chatgpt'
 
 export interface AiProvider {
   id: string

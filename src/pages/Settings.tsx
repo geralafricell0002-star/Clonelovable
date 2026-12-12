@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Bot, CheckCircle2, ExternalLink, Eye, EyeOff, Plus, Send, Trash2 } from 'lucide-react'
 import { repo, uid, nowIso } from '@/lib/repo'
-import { PROVIDER_PRESETS, callLlm, fetchModels } from '@/lib/providers'
+import { PROVIDER_PRESETS, callLlm, chatgptLogin, chatgptLogout, chatgptStatus, fetchModels, type ChatGptStatus } from '@/lib/providers'
 import type { AiProvider } from '@/lib/types'
 import { cx } from '@/lib/util'
 import { Button, Empty, Input, Label, Modal, Select, useToast } from '@/components/ui'
@@ -183,9 +183,14 @@ function ProviderDialog({ provider, onClose, onSaved }: { provider: AiProvider |
             <Select value={p.kind} onChange={(e) => set({ kind: e.target.value as AiProvider['kind'] })}>
               <option value="openai_compat">Compatível com OpenAI</option>
               <option value="anthropic">Anthropic Messages</option>
+              <option value="chatgpt">Conta ChatGPT (login)</option>
             </Select>
           </div>
         </div>
+        {p.kind === 'chatgpt' ? (
+          <ChatGptConnect />
+        ) : (
+          <>
         <div>
           <Label>Endereço base</Label>
           <Input value={p.base_url} onChange={(e) => set({ base_url: e.target.value })} />
@@ -201,6 +206,8 @@ function ProviderDialog({ provider, onClose, onSaved }: { provider: AiProvider |
             </button>
           </div>
         </div>
+          </>
+        )}
         <div>
           <div className="mb-1.5 flex items-center justify-between">
             <Label>Modelo padrão</Label>
@@ -237,5 +244,73 @@ function ProviderDialog({ provider, onClose, onSaved }: { provider: AiProvider |
         </div>
       </div>
     </Modal>
+  )
+}
+
+function ChatGptConnect() {
+  const [st, setSt] = useState<ChatGptStatus | null>(null)
+  const [busy, setBusy] = useState(false)
+  const toast = useToast()
+  const refresh = useCallback(() => chatgptStatus().then(setSt), [])
+  useEffect(() => {
+    refresh()
+  }, [refresh])
+
+  async function login() {
+    setBusy(true)
+    try {
+      const url = await chatgptLogin()
+      window.open(url, 'forja-chatgpt', 'width=520,height=720')
+      // espera que o login termine (o retorno é tratado pelo servidor local)
+      for (let i = 0; i < 120; i++) {
+        await new Promise((r) => setTimeout(r, 2000))
+        const s = await chatgptStatus()
+        if (s.connected) {
+          setSt(s)
+          toast(`ChatGPT ligado${s.email ? ` (${s.email})` : ''}.`, 'ok')
+          break
+        }
+      }
+    } catch (e: any) {
+      toast(e.message, 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (!st) return <p className="text-sm text-muted">A verificar…</p>
+  if (!st.available)
+    return (
+      <div className="rounded-xl border border-accent/40 bg-accent-soft p-3 text-sm">
+        {st.error || 'O login com ChatGPT só funciona com o Forja a correr no teu PC (npm run dev).'}
+      </div>
+    )
+  return (
+    <div className="rounded-xl border border-line p-3">
+      {st.connected ? (
+        <div className="flex items-center gap-3">
+          <CheckCircle2 className="size-5 text-ok" />
+          <span className="flex-1 text-sm">Ligado{st.email ? ` como ${st.email}` : ''}.</span>
+          <Button
+            size="sm"
+            onClick={async () => {
+              await chatgptLogout()
+              refresh()
+            }}
+          >
+            Sair
+          </Button>
+        </div>
+      ) : (
+        <div className="space-y-2">
+          <p className="text-sm text-muted">
+            Abre uma janela do ChatGPT para entrares com a tua conta e autorizares o Forja a usar o teu plano (Plus ou Pro). Depois carrega em "Carregar modelos".
+          </p>
+          <Button variant="primary" onClick={login} loading={busy}>
+            Entrar com ChatGPT
+          </Button>
+        </div>
+      )}
+    </div>
   )
 }
