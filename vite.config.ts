@@ -12,7 +12,7 @@ function localApi(): Plugin {
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
         const url = req.url || ''
-        if (!url.startsWith('/api/llm') && !url.startsWith('/api/models') && !url.startsWith('/api/chatgpt/')) return next()
+        if (!/^\/api\/(llm|models|chatgpt\/|github\/|supabase)/.test(url)) return next()
         const chunks: Buffer[] = []
         for await (const c of req) chunks.push(c as Buffer)
         const request = new Request(`http://localhost${url}`, {

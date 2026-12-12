@@ -7,7 +7,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
 import type { ChatMessage, LlmRequest, LlmResponse, ToolCall } from './llm'
-import { HttpError } from './llm'
+import { HttpError } from './errors.js'
 
 const AUTHORIZE = 'https://auth.openai.com/api/accounts/authorize'
 const TOKEN = 'https://auth.openai.com/api/accounts/oauth/token'

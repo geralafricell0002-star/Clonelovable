@@ -1,4 +1,5 @@
 import { callLlm, type ToolDef } from './providers'
+import { sbSchemaSummary, sbSql } from './supabaseMgmt'
 import type { AgentEvent, AgentRun, AiProvider, ChatMessage, EventKind, RunMode } from './types'
 import { nowIso } from './util'
 
@@ -42,6 +43,12 @@ const TOOLS: Record<string, ToolDef> = {
     description: 'Apaga um ficheiro do projeto.',
     parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
   },
+  run_sql: {
+    name: 'run_sql',
+    description:
+      'Executa SQL (Postgres) na base de dados Supabase ligada ao projeto: criar/alterar tabelas, políticas RLS, inserir dados de exemplo, consultas. Devolve as linhas em JSON.',
+    parameters: { type: 'object', properties: { query: { type: 'string', description: 'SQL a executar' } }, required: ['query'] },
+  },
   finish: {
     name: 'finish',
     description: 'Termina o trabalho. Usa quando o pedido estiver concluído, com um resumo curto do que foi feito (ou o plano, no modo plano).',
@@ -49,10 +56,11 @@ const TOOLS: Record<string, ToolDef> = {
   },
 }
 
-const toolsFor = (mode: RunMode): ToolDef[] =>
-  mode === 'build' || mode === 'auto'
-    ? [TOOLS.list_files, TOOLS.read_file, TOOLS.write_file, TOOLS.delete_file, TOOLS.finish]
-    : [TOOLS.list_files, TOOLS.read_file, TOOLS.finish]
+const toolsFor = (mode: RunMode, withDb: boolean): ToolDef[] => {
+  const t = mode === 'build' || mode === 'auto' ? [TOOLS.list_files, TOOLS.read_file, TOOLS.write_file, TOOLS.delete_file] : [TOOLS.list_files, TOOLS.read_file]
+  if (withDb) t.push(TOOLS.run_sql)
+  return [...t, TOOLS.finish]
+}
 
 function nowContext() {
   const d = new Date()
@@ -94,6 +102,7 @@ export interface RunContext {
   files: FileStore
   template: string
   history: AgentRun[] // runs anteriores do projeto (contexto)
+  supabase?: { ref: string; url: string; name: string; token: string }
   signal: AbortSignal
   onUpdate: (run: AgentRun) => void
   persist: (run: AgentRun) => Promise<void>
@@ -184,6 +193,20 @@ async function execTool(
       event('delete', `A apagar ${path}`)
       return { result: `OK: ${path} apagado.` }
     }
+    case 'run_sql': {
+      if (!ctx.supabase) return { result: 'ERRO: nenhum Supabase ligado a este projeto.' }
+      const q = String(args.query || '').trim()
+      if (!q) return { result: 'ERRO: SQL vazio.' }
+      event('info', 'A executar SQL no Supabase', q.length > 140 ? q.slice(0, 140) + '…' : q)
+      try {
+        const out = await sbSql(ctx.supabase.token, ctx.supabase.ref, q)
+        const text = JSON.stringify(out ?? [])
+        return { result: `OK. Resultado: ${text.length > 20000 ? text.slice(0, 20000) + '…(truncado)' : text}` }
+      } catch (e: any) {
+        event('error', 'SQL falhou', e.message)
+        return { result: `ERRO SQL: ${e.message}` }
+      }
+    }
     case 'finish': {
       const summary = String(args.summary || '').trim() || 'Concluído.'
       return { result: 'OK', finished: summary }
@@ -196,8 +219,26 @@ async function execTool(
 // Executa (ou continua) um run até terminar, pausar, falhar ou ser cancelado.
 export async function runAgent(ctx: RunContext): Promise<AgentRun> {
   const run = ctx.run
-  const tools = toolsFor(run.mode)
-  if (!run.messages.length) run.messages = initialMessages(ctx)
+  const tools = toolsFor(run.mode, !!ctx.supabase)
+  if (!run.messages.length) {
+    run.messages = initialMessages(ctx)
+    if (ctx.supabase) {
+      let schema = ''
+      try {
+        schema = await sbSchemaSummary(ctx.supabase.token, ctx.supabase.ref)
+      } catch {
+        schema = '(não foi possível ler o esquema)'
+      }
+      const client = ctx.template === 'static' ? 'supabase.js (cliente global window.db)' : 'src/lib/supabase.ts (export const supabase)'
+      run.messages[0].content += `
+
+BASE DE DADOS: este projeto está ligado ao Supabase "${ctx.supabase.name}" (${ctx.supabase.url}). O cliente já existe em ${client}; usa-o na app.
+Usa a ferramenta run_sql para criar/alterar tabelas, ativar RLS com políticas adequadas (a app usa a chave pública) e inserir dados de exemplo.
+Antes de apagar tabelas ou dados (DROP, DELETE, TRUNCATE) pede confirmação ao utilizador, a não ser que ele o tenha pedido explicitamente.
+Esquema atual (public):
+${schema}`
+    }
+  }
   run.status = 'running'
   run.error = null
 

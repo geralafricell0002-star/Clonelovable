@@ -11,7 +11,8 @@ Escreves uma ideia e um agente de IA cria e altera o site por ti. Vês o resulta
   - Podes ver em desktop, tablet ou telemóvel.
 - **Editor de código** (CodeMirror) com árvore de ficheiros, separadores e gravação automática.
 - **Histórico:** guarda as 50 versões mais recentes, com diferenças, pré-visualização e restauro.
-- **GitHub:** enviar (commit) e importar repositórios, com um token pessoal.
+- **GitHub:** entrar com a conta (ou token), abrir repositórios existentes, enviar (commit só do que mudou) e puxar alterações.
+- **Supabase:** ligar a tua conta, associar um projeto Supabase a um projeto, ver tabelas, executar SQL e deixar o agente criar e alterar tabelas.
 - **Outras funções:** exportar em ZIP, anexar imagens (modelos com visão), melhorar o pedido, ditado por voz, tema claro ou escuro.
 
 ## 1. Correr no teu PC (modo local)
@@ -85,11 +86,36 @@ As funções em `api/` (`/api/llm` e `/api/models`) são publicadas automaticame
 
 > **Ollama:** na Vercel, o `localhost` do teu PC não é acessível. Usa o Ollama só no `npm run dev` ou expõe-o com um túnel (Cloudflare Tunnel, ngrok…) e põe esse endereço no fornecedor.
 
-## 4. GitHub dentro da app
+## 4. Conexões: o teu GitHub e o teu Supabase
 
-1. Cria um **fine-grained personal access token** em https://github.com/settings/personal-access-tokens/new com acesso aos repositórios que queres usar. Dá-lhe as permissões **Contents: Read and write** e **Administration: Read and write** (esta última serve para criar repositórios novos).
-2. Em **Conexões**, cola o token e carrega em **Ligar GitHub**.
-3. Dentro de um projeto, **Publicar** envia um commit para o repositório escolhido. Em **Projetos**, **Importar do GitHub** cria um projeto a partir de um repositório.
+### GitHub (abrir e alterar repositórios existentes)
+
+Em **Conexões → GitHub** tens duas formas de ligar a conta:
+
+**A) Entrar com a conta GitHub** (recomendado: entras no próprio GitHub com o teu e-mail ou utilizador)
+1. Configuração única: cria uma OAuth App em https://github.com/settings/applications/new. Em *Homepage URL* e *Callback URL* põe o endereço do Forja e marca **Enable Device Flow**.
+2. Copia o **Client ID** e cola-o no Forja. Na Vercel também o podes pôr na variável `GITHUB_CLIENT_ID`. Não precisas do Client secret.
+3. Carrega em **Entrar com GitHub**. Introduz no GitHub o código que aparece e autoriza.
+
+**B) Token pessoal:** cria um fine-grained token com as permissões *Contents* e *Administration* (Read and write) e cola-o.
+
+Depois de ligado:
+- A lista dos teus repositórios aparece em Conexões. Carrega em **Abrir no editor** para editar um repositório existente.
+- No editor, o botão **GitHub** permite:
+  - **Enviar:** cria um commit só com os ficheiros alterados.
+  - **Puxar:** traz para o editor as alterações feitas no GitHub.
+  - Ligar o projeto a outro repositório ou criar um novo.
+- Imagens, binários e ficheiros que o editor não importa **nunca são apagados** no envio.
+- Se o repositório tiver mudado desde a última sincronização, o Forja avisa antes de enviar.
+
+### Supabase (usar e alterar as tuas bases de dados)
+
+1. Cria um access token em https://supabase.com/dashboard/account/tokens.
+2. Em **Conexões → Supabase**, cola o token e carrega em **Ligar Supabase**. Aparecem os teus projetos e as tabelas de cada um.
+3. No editor, o botão **Supabase** liga um projeto Supabase ao projeto do Forja. O Forja escreve o cliente (`src/lib/supabase.ts`), acrescenta `@supabase/supabase-js` ao `package.json` e mostra as tabelas, com uma área para executar SQL.
+4. Com o Supabase ligado, o agente conhece o esquema da base de dados e pode criar e alterar tabelas e políticas com a ferramenta `run_sql`. A prévia usa os dados reais.
+
+> As chamadas à API do Supabase e o login do GitHub passam pelas funções `/api/supabase` e `/api/github/*` do próprio Forja (estas APIs não aceitam chamadas diretas do navegador).
 
 ## Estrutura
 

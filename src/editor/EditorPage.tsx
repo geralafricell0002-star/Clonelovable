@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { ArrowLeft, Code2, Download, Eye, History, PanelLeftClose, PanelLeftOpen, Upload } from 'lucide-react'
+import { ArrowLeft, Code2, Database, Download, Eye, History, PanelLeftClose, PanelLeftOpen, Upload } from 'lucide-react'
+import Github from '@/components/GithubIcon'
 import { repo, uid, nowIso } from '@/lib/repo'
 import { continueRun, runAgent, type FileStore } from '@/lib/agent'
 import type { AgentRun, AiProvider, Project, ProjectFile, Version } from '@/lib/types'
@@ -14,7 +15,7 @@ import CodePane from './CodePane'
 import Preview from './Preview'
 import ChatPanel, { type SendPayload } from './ChatPanel'
 import HistoryPanel from './HistoryPanel'
-import PublishDialog from './PublishDialog'
+import IntegrationsDialog from './IntegrationsDialog'
 
 type View = 'preview' | 'code'
 
@@ -45,7 +46,7 @@ export default function EditorPage() {
   const [historyOpen, setHistoryOpen] = useState(false)
   const [versions, setVersions] = useState<Version[] | null>(null)
   const [previewVersion, setPreviewVersion] = useState<Version | null>(null)
-  const [publishOpen, setPublishOpen] = useState(false)
+  const [integrations, setIntegrations] = useState<null | 'github' | 'supabase' | 'zip'>(null)
   const [previewKey, setPreviewKey] = useState(0)
   const [editingName, setEditingName] = useState(false)
 
@@ -200,6 +201,13 @@ export default function EditorPage() {
 
   const updateRun = useCallback((r: AgentRun) => setRuns((rs) => (rs.some((x) => x.id === r.id) ? rs.map((x) => (x.id === r.id ? r : x)) : [...rs, r])), [])
 
+  async function supabaseContext() {
+    if (!project?.supabase_ref) return undefined
+    const st = await repo.getSettings()
+    if (!st.supabase_token) return undefined
+    return { ref: project.supabase_ref, url: project.supabase_url || '', name: project.supabase_name || '', token: st.supabase_token }
+  }
+
   async function execute(run: AgentRun, provider: AiProvider) {
     setWorking(true)
     const ctrl = new AbortController()
@@ -211,6 +219,7 @@ export default function EditorPage() {
         provider,
         files: store,
         template: project?.template || 'vite-react-ts',
+        supabase: await supabaseContext(),
         history: runs,
         signal: ctrl.signal,
         onUpdate: updateRun,
@@ -395,8 +404,22 @@ export default function EditorPage() {
           <Download className="size-4" />
         </IconButton>
         <ThemeToggle />
-        <button onClick={() => setPublishOpen(true)} className="ml-1 flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 text-xs font-medium text-accent-fg">
-          <Upload className="size-3.5" /> Publicar
+        <button
+          onClick={() => setIntegrations('supabase')}
+          className={cx('flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs', project.supabase_ref ? 'border-ok/40 text-ok' : 'border-line text-muted hover:text-fg')}
+          title={project.supabase_ref ? `Supabase: ${project.supabase_name}` : 'Ligar Supabase'}
+        >
+          <Database className="size-3.5" /> <span className="hidden xl:inline">{project.supabase_ref ? project.supabase_name : 'Supabase'}</span>
+        </button>
+        <button
+          onClick={() => setIntegrations('github')}
+          className={cx('flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs', project.github_repo ? 'border-ok/40 text-ok' : 'border-line text-muted hover:text-fg')}
+          title={project.github_repo ? `GitHub: ${project.github_repo}` : 'Ligar GitHub'}
+        >
+          <Github className="size-3.5" /> <span className="hidden max-w-40 truncate xl:inline">{project.github_repo ? project.github_repo.split('/')[1] : 'GitHub'}</span>
+        </button>
+        <button onClick={() => setIntegrations('github')} className="ml-1 flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 text-xs font-medium text-accent-fg">
+          <Upload className="size-3.5" /> {project.github_repo ? 'Enviar' : 'Publicar'}
         </button>
       </header>
 
@@ -470,12 +493,24 @@ export default function EditorPage() {
         </div>
       </div>
 
-      <PublishDialog
-        open={publishOpen}
-        onClose={() => setPublishOpen(false)}
+      <IntegrationsDialog
+        open={!!integrations}
+        initialTab={integrations || 'github'}
+        onClose={() => setIntegrations(null)}
         project={project}
-        files={filesArray}
-        onProjectChange={(patch) => setProject({ ...project, ...patch })}
+        files={files}
+        onProjectChange={(patch) => setProject((cur) => (cur ? { ...cur, ...patch } : cur))}
+        onReplaceFiles={(list) => {
+          const map = Object.fromEntries(list.map((f) => [f.path, f.content]))
+          filesRef.current = map
+          setFiles(map)
+          setTabs((t) => t.filter((x) => x in map))
+          setPreviewKey((k) => k + 1)
+        }}
+        onWriteFiles={async (list) => {
+          for (const f of list) await store.write(f.path, f.content)
+          setPreviewKey((k) => k + 1)
+        }}
       />
     </div>
   )

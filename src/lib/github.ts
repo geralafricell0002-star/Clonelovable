@@ -58,91 +58,160 @@ const b64 = (s: string) => {
   return btoa(bin)
 }
 
-// Cria um commit com todos os ficheiros do projeto (substitui a árvore inteira)
+// Ficheiros que o editor importa (texto, sem pastas geradas). Os outros nunca são tocados no envio.
+const TEXT_EXT = /\.(html?|css|scss|sass|less|js|jsx|ts|tsx|mjs|cjs|json|md|mdx|txt|svg|xml|yml|yaml|toml|sql|env\.example|gitignore|vue|svelte|astro|prisma|graphql|sh)$/i
+const IGNORED = /^(node_modules|dist|build|\.next|\.vercel|\.git)\//
+export const isEditable = (path: string, size = 0) =>
+  size <= 500_000 && (TEXT_EXT.test(path) || !path.split('/').pop()!.includes('.')) && !IGNORED.test(path) && !path.endsWith('package-lock.json')
+
+// SHA de blob igual ao do git, para saber que ficheiros mudaram sem os reenviar
+async function gitBlobSha(content: string) {
+  const body = new TextEncoder().encode(content)
+  const header = new TextEncoder().encode(`blob ${body.length}\0`)
+  const all = new Uint8Array(header.length + body.length)
+  all.set(header)
+  all.set(body, header.length)
+  const hash = await crypto.subtle.digest('SHA-1', all)
+  return [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+export class GitConflictError extends Error {}
+
+export async function ghHeadSha(token: string, repo: string, branch: string): Promise<string | null> {
+  try {
+    const ref = await gh(token, `/repos/${repo}/git/ref/heads/${encodeURIComponent(branch)}`)
+    return ref.object.sha
+  } catch (e: any) {
+    if (String(e.message).includes('Não encontrado')) return null
+    throw e
+  }
+}
+
+export const ghBranches = (token: string, repo: string) =>
+  gh<{ name: string }[]>(token, `/repos/${repo}/branches?per_page=100`).then((b) => b.map((x) => x.name))
+
+export interface PushResult {
+  sha: string
+  url: string
+  changed: number
+  deleted: number
+  unchanged?: boolean
+}
+
+// Envia as alterações como um commit, mantendo tudo o que o editor não gere
+// (imagens, binários, node_modules…). Só os ficheiros alterados são enviados.
 export async function ghPush(
   token: string,
   repo: string,
   branch: string,
   files: ProjectFile[],
   message: string,
-  onProgress?: (msg: string) => void,
-) {
+  opts: { expectedSha?: string | null; force?: boolean; onProgress?: (msg: string) => void } = {},
+): Promise<PushResult> {
+  const onProgress = opts.onProgress
   onProgress?.('A ler o repositório…')
-  let parentSha: string | null = null
-  try {
-    const ref = await gh(token, `/repos/${repo}/git/ref/heads/${encodeURIComponent(branch)}`)
-    parentSha = ref.object.sha
-  } catch (e: any) {
-    if (!String(e.message).includes('Não encontrado')) throw e
-  }
+  let parentSha = await ghHeadSha(token, repo, branch)
+  if (parentSha && opts.expectedSha && parentSha !== opts.expectedSha && !opts.force)
+    throw new GitConflictError('O repositório tem alterações novas desde a última sincronização. Usa "Puxar" primeiro, ou "Enviar mesmo assim" para sobrepor.')
   if (!parentSha) {
-    // repositório vazio ou ramo novo: tenta partir do ramo padrão
     const info = await gh(token, `/repos/${repo}`)
-    try {
-      const ref = await gh(token, `/repos/${repo}/git/ref/heads/${info.default_branch}`)
-      parentSha = ref.object.sha
-    } catch {
-      // repositório totalmente vazio: cria um commit inicial através da API de conteúdos
+    parentSha = await ghHeadSha(token, repo, info.default_branch)
+    if (!parentSha) {
+      // repositório totalmente vazio: commit inicial pela API de conteúdos
       await gh(token, `/repos/${repo}/contents/README.md`, {
         method: 'PUT',
         body: JSON.stringify({ message: 'Commit inicial', content: b64(`# ${repo.split('/')[1]}\n`), branch }),
       })
-      const ref = await gh(token, `/repos/${repo}/git/ref/heads/${encodeURIComponent(branch)}`)
-      parentSha = ref.object.sha
+      parentSha = await ghHeadSha(token, repo, branch)
     }
   }
-  const tree: { path: string; mode: string; type: string; sha: string }[] = []
-  let i = 0
+  const parent = await gh(token, `/repos/${repo}/git/commits/${parentSha}`)
+  const remote = await gh(token, `/repos/${repo}/git/trees/${parent.tree.sha}?recursive=1`)
+  const remoteMap = new Map<string, { sha: string; size: number }>()
+  for (const e of remote.tree as any[]) if (e.type === 'blob') remoteMap.set(e.path, { sha: e.sha, size: e.size })
+
+  const tree: { path: string; mode: string; type: string; sha: string | null }[] = []
+  const local = new Set(files.map((f) => f.path))
+  const changedFiles: ProjectFile[] = []
   for (const f of files) {
+    const r = remoteMap.get(f.path)
+    if (!r || r.sha !== (await gitBlobSha(f.content))) changedFiles.push(f)
+  }
+  let i = 0
+  for (const f of changedFiles) {
     i++
-    onProgress?.(`A enviar ficheiros (${i}/${files.length})…`)
-    const blob = await gh(token, `/repos/${repo}/git/blobs`, {
-      method: 'POST',
-      body: JSON.stringify({ content: b64(f.content), encoding: 'base64' }),
-    })
+    onProgress?.(`A enviar alterações (${i}/${changedFiles.length}) ${f.path}`)
+    const blob = await gh(token, `/repos/${repo}/git/blobs`, { method: 'POST', body: JSON.stringify({ content: b64(f.content), encoding: 'base64' }) })
     tree.push({ path: f.path, mode: '100644', type: 'blob', sha: blob.sha })
   }
+  // apaga só ficheiros editáveis que deixaram de existir no projeto
+  let deleted = 0
+  for (const [path, r] of remoteMap) {
+    if (!local.has(path) && isEditable(path, r.size)) {
+      tree.push({ path, mode: '100644', type: 'blob', sha: null })
+      deleted++
+    }
+  }
+  if (!tree.length) return { sha: parentSha!, url: `https://github.com/${repo}/tree/${branch}`, changed: 0, deleted: 0, unchanged: true }
+
   onProgress?.('A criar o commit…')
-  const newTree = await gh(token, `/repos/${repo}/git/trees`, { method: 'POST', body: JSON.stringify({ tree }) })
-  const commit = await gh(token, `/repos/${repo}/git/commits`, {
-    method: 'POST',
-    body: JSON.stringify({ message, tree: newTree.sha, parents: parentSha ? [parentSha] : [] }),
-  })
+  const newTree = await gh(token, `/repos/${repo}/git/trees`, { method: 'POST', body: JSON.stringify({ base_tree: parent.tree.sha, tree }) })
+  const commit = await gh(token, `/repos/${repo}/git/commits`, { method: 'POST', body: JSON.stringify({ message, tree: newTree.sha, parents: [parentSha] }) })
   try {
-    await gh(token, `/repos/${repo}/git/refs/heads/${encodeURIComponent(branch)}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ sha: commit.sha, force: false }),
-    })
-  } catch {
+    await gh(token, `/repos/${repo}/git/refs/heads/${encodeURIComponent(branch)}`, { method: 'PATCH', body: JSON.stringify({ sha: commit.sha, force: !!opts.force }) })
+  } catch (e: any) {
+    if (!String(e.message).includes('Não encontrado')) throw e
     await gh(token, `/repos/${repo}/git/refs`, { method: 'POST', body: JSON.stringify({ ref: `refs/heads/${branch}`, sha: commit.sha }) })
   }
-  return { sha: commit.sha as string, url: `https://github.com/${repo}/commit/${commit.sha}` }
+  return { sha: commit.sha, url: `https://github.com/${repo}/commit/${commit.sha}`, changed: changedFiles.length, deleted }
 }
 
-const TEXT_EXT = /\.(html?|css|scss|js|jsx|ts|tsx|mjs|cjs|json|md|txt|svg|xml|yml|yaml|toml|env\.example|gitignore|vue|svelte|astro)$/i
-
-export async function ghImport(token: string, repo: string, branch: string, onProgress?: (msg: string) => void): Promise<ProjectFile[]> {
+export async function ghImport(
+  token: string,
+  repo: string,
+  branch: string,
+  onProgress?: (msg: string) => void,
+): Promise<{ files: ProjectFile[]; sha: string; skipped: number }> {
   onProgress?.('A ler a árvore do repositório…')
-  const ref = await gh(token, `/repos/${repo}/git/trees/${encodeURIComponent(branch)}?recursive=1`)
-  const entries = (ref.tree as any[]).filter(
-    (e) =>
-      e.type === 'blob' &&
-      e.size <= 500_000 &&
-      (TEXT_EXT.test(e.path) || !e.path.includes('.')) &&
-      !e.path.startsWith('node_modules/') &&
-      !e.path.startsWith('dist/') &&
-      !e.path.endsWith('package-lock.json'),
-  )
-  if (entries.length > 400) throw new Error(`O repositório tem ${entries.length} ficheiros de texto; o limite é 400.`)
+  const sha = await ghHeadSha(token, repo, branch)
+  if (!sha) throw new Error(`O ramo "${branch}" não existe ou o repositório está vazio.`)
+  const commit = await gh(token, `/repos/${repo}/git/commits/${sha}`)
+  const tree = await gh(token, `/repos/${repo}/git/trees/${commit.tree.sha}?recursive=1`)
+  const blobs = (tree.tree as any[]).filter((e) => e.type === 'blob')
+  const entries = blobs.filter((e) => isEditable(e.path, e.size))
+  if (entries.length > 1500) throw new Error(`O repositório tem ${entries.length} ficheiros de texto; o limite é 1500.`)
   const out: ProjectFile[] = []
   let i = 0
-  for (const e of entries) {
-    i++
-    onProgress?.(`A importar (${i}/${entries.length}) ${e.path}`)
-    const blob = await gh(token, `/repos/${repo}/git/blobs/${e.sha}`)
-    const bin = atob(String(blob.content).replace(/\n/g, ''))
-    const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0))
-    out.push({ path: e.path, content: new TextDecoder().decode(bytes) })
+  // descarrega em pequenos lotes paralelos
+  for (let k = 0; k < entries.length; k += 8) {
+    const batch = entries.slice(k, k + 8)
+    const got = await Promise.all(
+      batch.map(async (e) => {
+        const blob = await gh(token, `/repos/${repo}/git/blobs/${e.sha}`)
+        const bin = atob(String(blob.content).replace(/\n/g, ''))
+        const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0))
+        return { path: e.path as string, content: new TextDecoder().decode(bytes) }
+      }),
+    )
+    out.push(...got)
+    i += batch.length
+    onProgress?.(`A importar (${i}/${entries.length})…`)
   }
-  return out
+  return { files: out, sha, skipped: blobs.length - entries.length }
 }
+
+// ---------- Login com GitHub (device flow, via servidor) ----------
+async function api<T>(path: string, body: unknown): Promise<T> {
+  const res = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  const j = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(j.error || `Erro ${res.status}`)
+  return j as T
+}
+export const ghConfig = () => api<{ client_id: string }>('/api/github/config', {}).catch(() => ({ client_id: '' }))
+export const ghDeviceStart = (client_id: string) =>
+  api<{ device_code: string; user_code: string; verification_uri: string; interval: number; expires_in: number }>('/api/github/device', { client_id })
+export const ghDevicePoll = (client_id: string, device_code: string) =>
+  api<{ status: 'ok' | 'pending' | 'slow_down' | 'expired' | 'denied' | 'error'; access_token?: string; interval?: number; error?: string }>('/api/github/poll', {
+    client_id,
+    device_code,
+  })

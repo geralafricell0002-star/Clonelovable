@@ -1,3 +1,5 @@
+import { HttpError } from './errors.js'
+import { githubConfig, githubDevicePoll, githubDeviceStart, supabaseProxy } from './integrations.js'
 // Proxy de IA sem estado: recebe a configuração do fornecedor + mensagens e devolve
 // a resposta normalizada. Usado pela Vercel (api/*.ts) e pelo servidor de dev (vite.config.ts).
 
@@ -47,13 +49,7 @@ export interface LlmResponse {
   stop_reason: string
 }
 
-export class HttpError extends Error {
-  status: number
-  constructor(status: number, message: string) {
-    super(message)
-    this.status = status
-  }
-}
+export { HttpError }
 
 const trim = (u: string) => u.replace(/\/+$/, '')
 
@@ -274,6 +270,10 @@ export async function handle(pathname: string, request: Request, chatgpt?: ChatG
   if (request.method !== 'POST') return json({ error: 'Use POST.' }, 405)
   try {
     const body = (await request.json().catch(() => ({}))) as any
+    if (pathname === '/api/github/config') return json(githubConfig())
+    if (pathname === '/api/github/device') return json(await githubDeviceStart(String(body.client_id || '')))
+    if (pathname === '/api/github/poll') return json(await githubDevicePoll(String(body.client_id || ''), String(body.device_code || '')))
+    if (pathname === '/api/supabase') return json(await supabaseProxy(body))
     if (pathname.startsWith('/api/chatgpt/')) {
       if (!chatgpt) return json({ available: false, connected: false, error: NOT_LOCAL }, pathname.endsWith('/status') ? 200 : 400)
       if (pathname.endsWith('/status')) return json(chatgpt.status())

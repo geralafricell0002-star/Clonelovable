@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { repo } from '@/lib/repo'
-import { ghImport, ghListRepos, type GhRepo } from '@/lib/github'
-import type { Template } from '@/lib/types'
+import { ghListRepos, type GhRepo } from '@/lib/github'
+import { openGithubRepo } from '@/lib/sync'
 import { Button, Input, Label, Modal, Select, Spinner, useToast } from './ui'
 
 export default function GithubImportDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -36,12 +36,9 @@ export default function GithubImportDialog({ open, onClose }: { open: boolean; o
     if (!token || !selected) return
     setBusy(true)
     try {
-      const files = await ghImport(token, selected, branch || 'main', setProgress)
-      const hasPkg = files.some((f) => f.path === 'package.json')
-      const template: Template = hasPkg ? 'vite-react-ts' : 'static'
-      const p = await repo.createProject({ name: selected.split('/')[1], template }, files)
-      await repo.updateProject(p.id, { github_repo: selected, github_branch: branch || 'main' })
-      toast(`Importados ${files.length} ficheiros.`, 'ok')
+      const res = await openGithubRepo(token, selected, branch || 'main', setProgress)
+      const p = res.project
+      if (res.skipped) toast(`${res.skipped} ficheiro(s) não editáveis ficaram só no GitHub.`, 'info')
       navigate(`/projeto/${p.id}`)
     } catch (e: any) {
       toast(e.message, 'error')

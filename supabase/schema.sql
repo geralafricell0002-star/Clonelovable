@@ -90,3 +90,9 @@ end $$;
 -- Atualização: coluna preset (para quem já tinha criado as tabelas)
 alter table public.ai_providers add column if not exists preset text;
 alter table public.agent_runs add column if not exists effort text;
+alter table public.projects add column if not exists github_sha text;
+alter table public.projects add column if not exists github_synced_at timestamptz;
+alter table public.projects add column if not exists supabase_ref text;
+alter table public.projects add column if not exists supabase_name text;
+alter table public.projects add column if not exists supabase_url text;
+alter table public.projects add column if not exists supabase_anon_key text;

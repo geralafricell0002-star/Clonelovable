@@ -6,6 +6,12 @@ export interface Project {
   template: Template
   github_repo?: string | null
   github_branch?: string | null
+  github_sha?: string | null
+  github_synced_at?: string | null
+  supabase_ref?: string | null
+  supabase_name?: string | null
+  supabase_url?: string | null
+  supabase_anon_key?: string | null
   created_at: string
   updated_at: string
 }
@@ -96,6 +102,9 @@ export interface AgentRun {
 export interface AppSettings {
   github_token?: string
   github_user?: string
+  github_client_id?: string
+  supabase_token?: string
+  supabase_user?: string
   last_provider_id?: string
   last_model?: string
   [key: string]: unknown
