@@ -64,6 +64,7 @@ export interface ToolCall {
   id: string
   name: string
   arguments: string
+  extra?: Record<string, unknown>
 }
 
 export interface ChatMessage {

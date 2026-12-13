@@ -16,6 +16,9 @@ export interface ToolCall {
   id: string
   name: string
   arguments: string // JSON
+  // Campos extra que o fornecedor anexa à chamada (ex.: Gemini 3 "thought_signature")
+  // e que têm de ser devolvidos tal e qual no pedido seguinte
+  extra?: Record<string, unknown>
 }
 
 // Formato interno (estilo OpenAI) das mensagens
@@ -116,6 +119,7 @@ function toOpenAiMessages(messages: ChatMessage[]) {
       const out: Record<string, unknown> = { role: 'assistant', content: m.content || null }
       if (m.tool_calls?.length)
         out.tool_calls = m.tool_calls.map((t) => ({
+          ...(t.extra || {}),
           id: t.id,
           type: 'function',
           function: { name: t.name, arguments: t.arguments || '{}' },
@@ -163,11 +167,16 @@ async function callOpenAi(req: LlmRequest): Promise<LlmResponse> {
   let content = ''
   if (typeof msg.content === 'string') content = msg.content
   else if (Array.isArray(msg.content)) content = msg.content.map((c: { text?: string }) => c.text || '').join('')
-  const tool_calls: ToolCall[] = (msg.tool_calls || []).map((t: any, i: number) => ({
-    id: t.id || `call_${Date.now()}_${i}`,
-    name: t.function?.name || '',
-    arguments: typeof t.function?.arguments === 'string' ? t.function.arguments : JSON.stringify(t.function?.arguments ?? {}),
-  }))
+  const tool_calls: ToolCall[] = (msg.tool_calls || []).map((t: any, i: number) => {
+    // guarda tudo o que não é id/type/function (ex.: extra_content.google.thought_signature)
+    const { id, type: _type, function: fn, index: _index, ...extra } = t || {}
+    return {
+      id: id || `call_${Date.now()}_${i}`,
+      name: fn?.name || '',
+      arguments: typeof fn?.arguments === 'string' ? fn.arguments : JSON.stringify(fn?.arguments ?? {}),
+      ...(Object.keys(extra).length ? { extra } : {}),
+    }
+  })
   return {
     content,
     tool_calls,
