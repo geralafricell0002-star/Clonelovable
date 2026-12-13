@@ -144,10 +144,13 @@ function RunCard({ run, onRetry, onContinue, working }: { run: AgentRun; onRetry
             )}
           </div>
         )}
-        {run.status === 'paused' && (
-          <button onClick={onContinue} disabled={working} className="mt-2 flex items-center gap-2 rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-accent-fg disabled:opacity-50">
-            <Play className="size-3.5" /> Continuar
-          </button>
+        {(run.status === 'paused' || run.status === 'failed' || run.status === 'cancelled') && (
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <button onClick={onContinue} disabled={working} className="flex items-center gap-2 rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-accent-fg disabled:opacity-50">
+              <Play className="size-3.5" /> Continuar
+            </button>
+            {run.status !== 'paused' && <span className="text-[11px] text-muted">com o modelo escolhido em baixo</span>}
+          </div>
         )}
 
         {steps.length > 0 && (
@@ -219,7 +222,7 @@ export default function ChatPanel({
   defaultModel?: string
   onSend: (p: SendPayload) => void
   onStop: () => void
-  onContinue: (run: AgentRun) => void
+  onContinue: (run: AgentRun, choice?: { providerId: string; model: string }) => void
 }) {
   const [text, setText] = useState('')
   const [mode, setMode] = useState<RunMode>(() => (localStorage.getItem('forja-mode') as RunMode) || 'auto')
@@ -356,7 +359,7 @@ export default function ChatPanel({
             key={r.id}
             run={r}
             working={working}
-            onContinue={() => onContinue(r)}
+            onContinue={() => onContinue(r, provider ? { providerId: provider.id, model: model || provider.default_model } : undefined)}
             onRetry={() => provider && onSend({ prompt: r.prompt, mode: r.mode, providerId: provider.id, model: model || provider.default_model, images: r.images || [], effort })}
           />
         ))}

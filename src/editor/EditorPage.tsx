@@ -4,6 +4,7 @@ import { ArrowLeft, Code2, Database, Download, Eye, History, PanelLeftClose, Pan
 import Github from '@/components/GithubIcon'
 import { repo, uid, nowIso } from '@/lib/repo'
 import { continueRun, runAgent, type FileStore } from '@/lib/agent'
+import { SPEED_HINT, modelOptions } from '@/lib/providers'
 import type { AgentRun, AiProvider, Project, ProjectFile, Version } from '@/lib/types'
 import { downloadZip } from '@/lib/zip'
 import { cx } from '@/lib/util'
@@ -208,6 +209,16 @@ export default function EditorPage() {
     return { ref: project.supabase_ref, url: project.supabase_url || '', name: project.supabase_name || '', token: st.supabase_token }
   }
 
+  // Alternativas automáticas: outros modelos rápidos do mesmo fornecedor (as quotas gratuitas são por modelo)
+  // e depois os modelos padrão dos outros fornecedores ativos.
+  function buildFallbacks(provider: AiProvider, model: string) {
+    const out: { provider: AiProvider; model: string }[] = []
+    const same = modelOptions(provider).recommended.filter((m) => m !== model && !/lento/.test(SPEED_HINT[m] || ''))
+    for (const m of same.slice(0, 3)) out.push({ provider, model: m })
+    for (const p of providers) if (p.enabled && p.id !== provider.id && p.default_model) out.push({ provider: p, model: p.default_model })
+    return out
+  }
+
   async function execute(run: AgentRun, provider: AiProvider) {
     setWorking(true)
     const ctrl = new AbortController()
@@ -220,6 +231,7 @@ export default function EditorPage() {
         files: store,
         template: project?.template || 'vite-react-ts',
         supabase: await supabaseContext(),
+        fallbacks: buildFallbacks(provider, run.model),
         history: runs,
         signal: ctrl.signal,
         onUpdate: updateRun,
@@ -270,10 +282,11 @@ export default function EditorPage() {
     await execute(run, provider)
   }
 
-  async function resume(r: AgentRun) {
-    const provider = providers.find((x) => x.id === r.provider_id)
+  async function resume(r: AgentRun, choice?: { providerId: string; model: string }) {
+    const chosen = choice && providers.find((x) => x.id === choice.providerId)
+    const provider = chosen || providers.find((x) => x.id === r.provider_id)
     if (!provider) return toast('O fornecedor deste pedido já não existe.', 'error')
-    const next = continueRun(r)
+    const next = continueRun(r, chosen ? { provider: chosen, model: choice!.model } : undefined)
     updateRun(next)
     await execute(next, provider)
   }

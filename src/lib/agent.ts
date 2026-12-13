@@ -103,6 +103,8 @@ export interface RunContext {
   template: string
   history: AgentRun[] // runs anteriores do projeto (contexto)
   supabase?: { ref: string; url: string; name: string; token: string }
+  // Alternativas a usar se o modelo atual esgotar a quota ou estiver sobrecarregado
+  fallbacks?: { provider: AiProvider; model: string }[]
   signal: AbortSignal
   onUpdate: (run: AgentRun) => void
   persist: (run: AgentRun) => Promise<void>
@@ -216,12 +218,30 @@ async function execTool(
   }
 }
 
+const isQuotaOrOverload = (msg: string) => /\((429|503|502|504)\)|quota|sobrecarregado|demorou mais de/i.test(msg)
+
+// Recomeça o histórico de forma neutra (sem chamadas de ferramentas de outro modelo),
+// com os ficheiros atuais e a indicação do que já foi feito.
+function rebaseForNewModel(ctx: RunContext) {
+  const run = ctx.run
+  const fresh = initialMessages(ctx)
+  const done = run.changed_files.length ? `\n\nJá alteraste nesta tarefa: ${run.changed_files.join(', ')}. Os ficheiros acima já mostram essas alterações; continua a partir daí sem repetir o que já está feito.` : ''
+  fresh[1] = { ...fresh[1], content: `${fresh[1].content}${done}` }
+  // mantém o contexto extra do sistema (ex.: base de dados) que foi acrescentado à mensagem inicial
+  if (run.messages[0]?.role === 'system') fresh[0] = run.messages[0]
+  run.messages = fresh
+}
+
 // Executa (ou continua) um run até terminar, pausar, falhar ou ser cancelado.
 export async function runAgent(ctx: RunContext): Promise<AgentRun> {
   const run = ctx.run
   const tools = toolsFor(run.mode, !!ctx.supabase)
+  const rebase = (run as AgentRun & { _rebase?: boolean })._rebase
+  delete (run as AgentRun & { _rebase?: boolean })._rebase
   if (!run.messages.length) {
     run.messages = initialMessages(ctx)
+    if (rebase && run.changed_files.length)
+      run.messages[1].content += `\n\nJá alteraste nesta tarefa: ${run.changed_files.join(', ')}. Os ficheiros acima já mostram essas alterações; continua a partir daí sem repetir o que já está feito.`
     if (ctx.supabase) {
       let schema = ''
       try {
@@ -259,7 +279,21 @@ ${schema}`
     while (run.step < run.rounds_cap) {
       if (ctx.signal.aborted) throw new DOMException('cancelado', 'AbortError')
       const t0 = Date.now()
-      const res = await callLlm(ctx.provider, run.model, run.messages, tools, ctx.signal, run.effort)
+      let res
+      try {
+        res = await callLlm(ctx.provider, run.model, run.messages, tools, ctx.signal, run.effort)
+      } catch (err: any) {
+        const next = ctx.fallbacks?.shift()
+        if (!next || err?.name === 'AbortError' || !isQuotaOrOverload(String(err?.message || ''))) throw err
+        event('info', `${run.model}: ${/429|quota/i.test(err.message) ? 'quota esgotada' : 'indisponível'}. A continuar com ${next.model} (${next.provider.name}).`)
+        ctx.provider = next.provider
+        run.provider_id = next.provider.id
+        run.provider_name = next.provider.name
+        run.model = next.model
+        rebaseForNewModel(ctx)
+        await save()
+        continue
+      }
       run.step += 1
       run.tokens_in += res.usage.input || 0
       run.tokens_out += res.usage.output || 0
@@ -321,11 +355,21 @@ ${schema}`
   return run
 }
 
-export function continueRun(run: AgentRun): AgentRun {
-  return {
-    ...run,
-    rounds_cap: run.step + 16,
-    status: 'running',
-    messages: [...run.messages, { role: 'user', content: 'Continua de onde paraste até concluir o pedido.' }],
+export function continueRun(run: AgentRun, switchTo?: { provider: AiProvider; model: string }): AgentRun {
+  const next: AgentRun = { ...run, rounds_cap: run.step + 16, status: 'running', error: null }
+  if (switchTo && (switchTo.provider.id !== run.provider_id || switchTo.model !== run.model)) {
+    // outro modelo: o histórico é refeito em runAgent (sem chamadas de ferramentas antigas)
+    next.provider_id = switchTo.provider.id
+    next.provider_name = switchTo.provider.name
+    next.model = switchTo.model
+    next.messages = []
+    ;(next as AgentRun & { _rebase?: boolean })._rebase = true
+    return next
   }
+  // último pedido falhou a meio: remove a resposta sem resultado para não deixar chamadas pendentes
+  const msgs = [...run.messages]
+  const last = msgs[msgs.length - 1]
+  if (last?.role === 'assistant' && last.tool_calls?.length) msgs.pop()
+  next.messages = [...msgs, { role: 'user', content: 'Continua de onde paraste até concluir o pedido.' }]
+  return next
 }
